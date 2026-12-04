@@ -1,6 +1,6 @@
 # Automatic Blinds
 
-Home Assistant app for day/night scenes and solar shading. The ingress panel shows live blind positions, the latest decision for each zone, manual locks, control history and diagnostic logs. The interface follows Home Assistant’s language when it supports that language. Choose English, Polish or German manually from the header, or select Automatic to use Home Assistant’s language with English as the fallback.
+Home Assistant app for day/night scenes and solar shading. The ingress panel shows live blind positions, the latest decision for each zone, manual locks, control history and diagnostic logs. The interface follows Home Assistant’s language when it supports that language. Choose English, Polish or German in **Settings**, or use Home Assistant’s language automatically.
 
 [![Add Automatic Blinds to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Automatic-Blinds)
 
@@ -9,6 +9,29 @@ Home Assistant app for day/night scenes and solar shading. The ingress panel sho
 1. Use the button to add this repository to a Home Assistant installation with Supervisor. Install and start **Automatic Blinds** from the app store.
 2. Open the web UI, select **Settings** and drop a JSON file into the import area or choose it using **Choose JSON file**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities, or fill out the configuration form directly.
 3. Review the decisions in **Overview** while control is paused. If migrating from Node-RED, disable the corresponding flow, then choose **Enable control**.
+
+## Screenshots
+
+The English interface shown with sample zones and readings.
+
+![Overview with live and target blind positions, solar minimaps, and automation controls](screenshots/en/overview.png)
+
+<details>
+<summary>Solar map, today's sunlight and weather conditions</summary>
+
+### Solar map
+
+![Solar map with yellow, orange and red shading cells and controls for simulating the Sun](screenshots/en/solar-map.png)
+
+### Sun today
+
+![Daily timeline of direct sunlight and glare levels for four rooms](screenshots/en/sun-today.png)
+
+### Conditions
+
+![Outdoor readings, a chart of porch illuminance and a six-hour weather forecast](screenshots/en/conditions.png)
+
+</details>
 
 ## How it works
 
