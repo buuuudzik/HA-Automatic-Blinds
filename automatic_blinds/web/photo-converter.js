@@ -88,6 +88,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   const viewMoves = {left:[-5,0],right:[5,0],up:[0,5],down:[0,-5]}
   const zenithView = {yaw:180,pitch:90,fov:180}
   let look = {...zenithView}, viewerPick = '', drag
+  const defaultOrbit = {yaw:30,elevation:22}
+  let orbit = {...defaultOrbit}, orbitDrag
   let measuredAzimuth = ''
 
   const option = (value,label,selected) => `<option value="${escape(value)}" ${selected ? 'selected' : ''}>${escape(label)}</option>`
@@ -150,7 +152,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
           ${settings.format === 'fisheye' ? `
             <details id="photo-camera-pose" ${poseOpen ? 'open' : ''}>
               <summary>${escape(t('photoCameraPose'))}</summary>
-              <canvas id="photo-pose-model" width="360" height="210" aria-label="${escape(t('photoPoseModel'))}"></canvas>
+              <canvas id="photo-pose-model" width="360" height="210" tabindex="0" aria-label="${escape(t('photoCameraPose'))}" aria-describedby="photo-orbit-hint"></canvas>
+              <p class="muted" id="photo-orbit-hint">${escape(t('photoOrbitHint'))}</p>
+              ${button('reset-orbit','photoResetOrbit','history')}
               <p class="muted">${escape(t('photoPoseModel'))}</p>
               <div class="photo-viewer-arrows" role="group" aria-label="${escape(t('photoPoseTurns'))}">
                 ${[['left','←','photoLookLeft'],['up','↑','photoLookUp'],['down','↓','photoLookDown'],['right','→','photoLookRight']]
@@ -570,7 +574,16 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const ctx = node.getContext('2d')
     ctx.clearRect(0,0,node.width,node.height)
     if (!sky || !node.closest('details').open) return
-    const project = (east,north,up) => [180+102*(.866*east-.5*north),151-82*up+32*(.5*east+.866*north)]
+    const yaw = orbit.yaw*Math.PI/180
+    const elevation = orbit.elevation*Math.PI/180
+    const sinYaw = Math.sin(yaw), cosYaw = Math.cos(yaw)
+    const sinElevation = Math.sin(elevation), cosElevation = Math.cos(elevation)
+    const project = (east,north,up) => {
+      const sideways = cosYaw*east-sinYaw*north
+      const forward = sinYaw*east+cosYaw*north
+      return [180+94*sideways,111-94*(cosElevation*up-sinElevation*forward),
+        cosElevation*forward+sinElevation*up]
+    }
     const position = (azimuth,elevation) => {
       const az = azimuth*Math.PI/180, el = elevation*Math.PI/180
       return project(Math.sin(az)*Math.cos(el),Math.cos(az)*Math.cos(el),Math.sin(el))
@@ -582,7 +595,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         const sample = sky.pixel(az+6,el+4.5)
         if (sample) sky.sample(sample,color,0)
         cells.push({
-          depth:Math.cos((az+6-30)*Math.PI/180)*Math.cos((el+4.5)*Math.PI/180),
+          depth:position(az+6,el+4.5)[2],
           vertices:[position(az,el),position(az+12,el),position(az+12,el+9),position(az,el+9)],
           fill:sample ? `rgba(${color[0]},${color[1]},${color[2]},.74)` : '#203638',
           stroke:sample ? '#7ce4ff80' : '#688385',
@@ -602,9 +615,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const {east,north,up} = sky.frame
     const [x,y] = project(east[2],north[2],up[2])
     ctx.save()
-    ctx.translate(180,151)
-    const length = Math.hypot(x-180,y-151)
-    ctx.rotate(Math.atan2(y-151,x-180))
+    ctx.translate(180,111)
+    const length = Math.hypot(x-180,y-111)
+    if (length > .01) ctx.rotate(Math.atan2(y-111,x-180))
     ctx.strokeStyle = '#7ce4ff'
     ctx.lineWidth = 2
     ctx.beginPath()
@@ -695,6 +708,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       original = source
       crop = appliedCrop = cropDrag = undefined
       filename = file.name
+      orbit = {...defaultOrbit}
+      orbitDrag = undefined
       lookReady = false
       solarResult = undefined
       capture.time = ''
@@ -852,7 +867,19 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     if (event.target.id === 'photo-camera-pose' && event.target.open) drawPoseModel()
   },true)
 
+  function orbitModel(yaw,elevation) {
+    orbit.yaw = azimuth360(orbit.yaw+yaw)
+    orbit.elevation = limit(orbit.elevation+elevation,0,90)
+    drawPoseModel()
+  }
+
   root.addEventListener('pointerdown',event => {
+    if (event.target.id === 'photo-pose-model' && event.button === 0 && sky) {
+      orbitDrag = {id:event.pointerId,x:event.clientX,y:event.clientY}
+      event.target.setPointerCapture(event.pointerId)
+      event.target.classList.add('dragging')
+      return
+    }
     if (event.target.id === 'photo-crop' && crop && event.button === 0) {
       const point = cropPoint(event)
       const distance = Math.hypot(point.x-crop.x,point.y-crop.y)
@@ -878,6 +905,12 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   })
 
   root.addEventListener('pointermove',event => {
+    if (orbitDrag?.id === event.pointerId) {
+      const {clientX:x,clientY:y} = event
+      orbitModel((orbitDrag.x-x)*.5,(y-orbitDrag.y)*.5)
+      orbitDrag = {id:event.pointerId,x,y}
+      return
+    }
     if (cropDrag?.id === event.pointerId) {
       const cursor = cropPoint(event)
       const {initial,point,resize,axis} = cropDrag
@@ -906,6 +939,10 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   })
 
   function stopDrag(event) {
+    if (orbitDrag?.id === event.pointerId) {
+      orbitDrag = undefined
+      event.target.classList.remove('dragging')
+    }
     if (cropDrag?.id === event.pointerId) cropDrag = undefined
     if (!drag || drag.id !== event.pointerId) return
     const select = event.type === 'pointerup' && viewerPick && !drag.moved
@@ -932,8 +969,15 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   }
 
   root.addEventListener('keydown',event => {
-    if (event.target.id !== 'photo-viewer' || !sky) return
+    if (!sky) return
     const direction = {ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'}[event.key]
+    if (event.target.id === 'photo-pose-model' && direction) {
+      event.preventDefault()
+      const [yaw,elevation] = viewMoves[direction]
+      orbitModel(yaw*2,elevation*2)
+      return
+    }
+    if (event.target.id !== 'photo-viewer') return
     if (event.key === 'Enter' && viewerPick) {
       event.preventDefault()
       markViewerBearing(0,0)
@@ -1026,6 +1070,11 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       solarResult = undefined
       render()
       root.querySelector(`[data-photo="${action}"]`)?.focus({preventScroll:true})
+      return
+    }
+    if (action === 'reset-orbit') {
+      orbit = {...defaultOrbit}
+      drawPoseModel()
       return
     }
     if (action === 'reset-pose') {
