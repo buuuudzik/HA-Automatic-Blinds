@@ -8,6 +8,7 @@ const keys = [
   'source','level','filter','all','enableConfirm','sceneUnavailable','shading','unshaded','position',
   'evaluated','waiting for quarter hour','night scene - no sun correction','scene -> day','scene -> night',
   'switching scene -> on','switching scene -> off',
+  "chooseFile","dropFile","oneFile","largeFile","invalidFile","views","auto",
 ]
 const en = [
   'Overview','Control history','Logs','Configuration','Connected','Disconnected','Connecting…','Language',
@@ -20,6 +21,7 @@ const en = [
   'Source','Level','Filter','All','Enable control now? Disable the corresponding Node-RED flow first.','Day/night helper unavailable','Shading','Unshaded','Position',
   'Solar correction evaluated','Waiting for the quarter hour','Night scene · solar correction paused','Day scene applied','Night scene applied',
   'Switching to day','Switching to night',
+  "Choose JSON file","Or drop an Automatic Blinds configuration here (.json)","Choose one configuration file.","The file exceeds 256 KB.","Choose a valid JSON configuration file.","Views","Automatic",
 ]
 const pl = [
   'Podgląd','Historia sterowania','Logi','Konfiguracja','Połączono','Brak połączenia','Łączenie…','Język',
@@ -32,6 +34,7 @@ const pl = [
   'Źródło','Poziom','Filtr','Wszystkie','Włączyć sterowanie? Najpierw wyłącz odpowiedni flow w Node-RED.','Encja sceny dzień/noc jest niedostępna','Przesłanianie','Bez przesłaniania','Pozycja',
   'Oceniono korektę słoneczną','Oczekiwanie na pełny kwadrans','Scena noc · korekta słoneczna wstrzymana','Zastosowano scenę dzienną','Zastosowano scenę nocną',
   'Przełączanie na dzień','Przełączanie na noc',
+  "Wybierz plik JSON","Lub upuść tutaj konfigurację Automatic Blinds (.json)","Wybierz jeden plik konfiguracji.","Plik przekracza 256 KB.","Wybierz poprawny plik konfiguracji JSON.","Widoki","Automatycznie",
 ]
 const de = [
   'Übersicht','Steuerungsverlauf','Protokolle','Konfiguration','Verbunden','Getrennt','Verbindung wird aufgebaut…','Sprache',
@@ -44,7 +47,17 @@ const de = [
   'Quelle','Stufe','Filter','Alle','Steuerung aktivieren? Deaktiviere zuerst den entsprechenden Node-RED-Flow.','Tag-/Nacht-Helfer nicht verfügbar','Beschattung','Keine Beschattung','Position',
   'Sonnenkorrektur geprüft','Wartet auf die Viertelstunde','Nachtszene · Sonnenkorrektur pausiert','Tagszene angewendet','Nachtszene angewendet',
   'Wechsel zur Tagszene','Wechsel zur Nachtszene',
+  "JSON-Datei auswählen","Oder lege hier eine Automatic-Blinds-Konfiguration ab (.json)","Wähle eine Konfigurationsdatei aus.","Die Datei ist größer als 256 KB.","Wähle eine gültige JSON-Konfigurationsdatei aus.","Ansichten","Automatisch",
 ]
 export const translations = Object.fromEntries(Object.entries({en,pl,de}).map(([language,values]) => [
   language,Object.fromEntries(keys.map((key,index) => [key,values[index]])),
 ]))
+
+
+export function resolveLanguage(preference, homeAssistantLanguage) {
+  if (Object.hasOwn(translations,preference)) return preference
+  const code = typeof homeAssistantLanguage === 'string'
+    ? homeAssistantLanguage.toLowerCase().split(/[-_]/)[0]
+    : ''
+  return Object.hasOwn(translations,code) ? code : 'en'
+}

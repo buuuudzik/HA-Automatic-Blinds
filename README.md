@@ -1,11 +1,11 @@
 # Automatic Blinds
 
-Home Assistant app for day/night scenes and solar shading. The ingress panel shows live blind positions, the latest decision for each zone, manual locks, control history and diagnostic logs. The interface defaults to English and supports Polish and German.
+Home Assistant app for day/night scenes and solar shading. The ingress panel shows live blind positions, the latest decision for each zone, manual locks, control history and diagnostic logs. The interface follows Home Assistant’s language when it supports that language. Choose English, Polish or German manually from the header, or select Automatic to use Home Assistant’s language with English as the fallback.
 
 [![Add Automatic Blinds to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Automatic-Blinds)
 
 1. Use the button to add this repository to a Home Assistant installation with Supervisor. Install and start **Automatic Blinds** from the app store.
-2. Open the web UI and select **Configuration → Import JSON**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities.
+2. Open the web UI, select **Configuration** and drop a JSON file into the import area or choose it using **Choose JSON file**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities.
 3. Review the decisions in **Overview** while control is paused. If migrating from Node-RED, disable the corresponding flow, then choose **Enable control**.
 
 ## How it works
