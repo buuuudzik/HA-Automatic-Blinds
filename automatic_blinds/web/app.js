@@ -110,6 +110,8 @@ const lockFeatures = [
 ]
 const lockReasons = ['service','cleaning','other']
 const pauseReasons = new Map()
+const openPauseMenus = new Set()
+const lockKey = index => index === null ? 'global' : 'zone:' + String(data.config.zones[index].id)
 let clockOffset = 0
 
 function lockScope(index) {
@@ -124,7 +126,9 @@ function pauseActive(pause) {
 function lockPanel(index = null) {
   const scope = lockScope(index)
   const global = lockScope(null)
-  const key = index === null ? 'global' : 'zone:' + String(data.config.zones[index].id)
+  const key = lockKey(index)
+  const menuOpen = openPauseMenus.has(key)
+  const timerId = 'pause-options-' + (index ?? 'global')
   const reason = pauseReasons.get(key) ?? scope.pause?.reason ?? 'service'
   const globalFeatures = lockFeatures.slice(1).filter(([feature]) => global[feature] === false)
     .map(([,label]) => t(label)).join(' · ')
@@ -141,10 +145,14 @@ function lockPanel(index = null) {
         ${busy ? 'disabled' : ''}>${icon(symbol)}${escape(t(label))}</button>`
     }).join('')}</div>
     ${inherited ? `<p class="muted lock-inherited" ${inheritedUntil ? `data-inherited-until="${inheritedUntil}"` : ''}>
-      ${escape(t('inheritedLocks'))} · <span data-inherited-active>${escape(inherited)}</span>
+      ${escape(t('inheritedLocks'))} · <span data-inherited-active>${escape(inherited)}${inheritedUntil ? ` · ${escape(t('pauseEnds'))}
+        <time datetime="${new Date(inheritedUntil).toISOString()}">${escape(date(inheritedUntil))}</time>` : ''}</span>
       <span data-inherited-after hidden>${escape(globalFeatures)}</span></p>` : ''}
-    <div class="lock-timer">
-      <label>${escape(t('temporaryPause'))}
+    <button type="button" class="lock-menu" data-lock-menu aria-controls="${timerId}" aria-expanded="${menuOpen}" ${busy ? 'disabled' : ''}>
+      ${icon('pause')}<span>${escape(t(pauseActive(pause) ? 'editPause' : 'setPause'))}</span>${icon('chevron')}
+    </button>
+    <div class="lock-timer" id="${timerId}" ${menuOpen ? '' : 'hidden'}>
+      <label>${escape(t('pauseReason'))}
         <select data-lock-reason ${busy ? 'disabled' : ''}>${lockReasons.map(value =>
           `<option value="${value}" ${value === reason ? 'selected' : ''}>${escape(t('pause-' + value))}</option>`).join('')}</select>
       </label>
@@ -154,7 +162,7 @@ function lockPanel(index = null) {
       </div>
     </div>
     ${pause ? `<div class="lock-countdown" data-until="${pause.until}" data-start="${pause.startedAt}" ${pauseActive(pause) ? '' : 'hidden'}>
-      <div class="zone-head"><span>${icon('clock')}${escape(t('pause-' + pause.reason))} ·
+      <div class="zone-head"><span>${icon('clock')}${escape(t('pause-' + pause.reason))} · ${escape(t('pauseEnds'))}
         <time datetime="${escape(new Date(pause.until).toISOString())}">${escape(date(new Date(pause.until)))}</time></span>
         <strong class="lock-remaining"></strong>
         <button type="button" data-lock-hours="0" ${busy ? 'disabled' : ''}>${icon('play')}${escape(t('resumeLock'))}</button>
@@ -177,6 +185,7 @@ function tickLocks() {
     const until = Number(container.dataset.until)
     const start = Number(container.dataset.start)
     container.hidden = now >= until
+    container.closest('[data-lock-scope]').querySelector('[data-lock-menu] span').textContent = t(container.hidden ? 'setPause' : 'editPause')
     const total = Math.max(0,Math.ceil((until - now) / 1000))
     container.querySelector('.lock-remaining').textContent = [
       Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60,
@@ -227,14 +236,20 @@ function overview() {
           <blind-visual role="img" aria-label="${escape(t('closedness') + ' ' + percent(current))}"
             appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}"
             position="${escape(current ?? '')}" target="${escape(last?.target ?? '')}"></blind-visual>
-          <div class="reading"><span>${escape(t('live'))} <strong>${escape(percent(current))}</strong></span>
-        ${meter}<span>${escape(t('target'))} <strong>${escape(percent(last?.target))}</strong></span></div></div>
+          <div class="blind-readings">
+            <div class="blind-current"><span class="blind-reading-label">${icon('blinds')}${escape(t('currentClosedness'))}</span>
+              <strong class="blind-reading-value">${escape(current === undefined ? t('positionUnavailable') : percent(current))}</strong></div>
+            ${meter}
+            <div class="blind-target"><span class="blind-reading-label">${icon('target')}${escape(t('automationTarget'))}</span>
+              <strong class="blind-reading-value">${escape(last?.target === undefined ? t('noTarget') : percent(last.target))}</strong></div>
+          </div>
+        </div>
         ${last && !(scene === 'off' && last.status === 'manual-lock' && last.lockedUntil) ?
           `<p class="muted">${escape(t(last.reason))}</p>` : ''}
         ${scene === 'off' && last?.status === 'manual-lock' && last.lockedUntil ? `
           <p class="muted">${escape(t('manualLockUntil'))} <time datetime="${escape(last.lockedUntil)}">${escape(date(last.lockedUntil))}</time></p>
           ${button('resume-night-blind','resumeNightBlind','blinds',
-            `data-zone="${index}" data-entity="${escape(blind.entityId)}" ${!data.connected || !data.armed ? 'disabled' : ''}`)}` : ''}</article>`
+            `data-zone="${index}" data-entity="${escape(blind.entityId)}" ${!data.connected ? 'disabled' : ''}`)}` : ''}</article>`
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
       ${zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
@@ -343,8 +358,11 @@ function render() {
     const feature = focused.dataset.lockFeature
     const hours = focused.dataset.lockHours
     const selector = feature ? `[data-lock-feature="${feature}"]` :
-      hours !== undefined ? `[data-lock-hours="${hours}"]` : '[data-lock-reason]'
-    scope?.querySelector(selector)?.focus({preventScroll:true})
+      hours !== undefined ? `[data-lock-hours="${hours}"]` :
+      focused.hasAttribute('data-lock-reason') ? '[data-lock-reason]' : '[data-lock-menu]'
+    const next = scope?.querySelector(selector)
+    const control = next?.closest('[hidden]') ? scope.querySelector('[data-lock-menu]') : next
+    control?.focus({preventScroll:true})
   }
   tickLocks()
   if (focused?.id === 'filter') view.querySelector('#filter')?.focus({preventScroll:true})
@@ -428,6 +446,17 @@ languageSelect.addEventListener('change',() => {
   render()
 })
 view.addEventListener('click',event => {
+  const menu = event.target.closest('[data-lock-menu]')
+  if (menu) {
+    const scope = menu.closest('[data-lock-scope]').dataset.lockScope
+    const key = lockKey(scope === 'global' ? null : Number(scope))
+    const open = !openPauseMenus.has(key)
+    if (open) openPauseMenus.add(key)
+    else openPauseMenus.delete(key)
+    menu.setAttribute('aria-expanded',String(open))
+    document.getElementById(menu.getAttribute('aria-controls')).hidden = !open
+    return
+  }
   const lock = event.target.closest('button[data-lock-feature],button[data-lock-hours]')
   if (lock) {
     const controls = lock.closest('[data-lock-scope]')
@@ -437,7 +466,10 @@ view.addEventListener('click',event => {
     const feature = lock.dataset.lockFeature
     const change = feature ? {feature,enabled:lockScope(index)[feature] === false} :
       {hours:Number(lock.dataset.lockHours),reason:controls.querySelector('[data-lock-reason]').value}
-    void mutate('locks',{zoneId,...change},'locksSaved')
+    void mutate('locks',{zoneId,...change},() => {
+      if (change.hours > 0) openPauseMenus.delete(lockKey(index))
+      return {text:t('locksSaved')}
+    })
     return
   }
   const action = event.target.closest('button')?.dataset.action
@@ -490,8 +522,7 @@ async function importFiles(files) {
 view.addEventListener('change',event => {
   if (event.target.hasAttribute('data-lock-reason')) {
     const scope = event.target.closest('[data-lock-scope]').dataset.lockScope
-    const key = scope === 'global' ? 'global' : 'zone:' + String(data.config.zones[Number(scope)].id)
-    pauseReasons.set(key,event.target.value)
+    pauseReasons.set(lockKey(scope === 'global' ? null : Number(scope)),event.target.value)
   }
   if (event.target.id === 'filter') {
     filter = event.target.value

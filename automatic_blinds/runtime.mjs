@@ -96,11 +96,11 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     return data.locks.zones.find(entry => entry.id === String(zone.id))?.scope
   }
 
-  function nightCorrectionsFor(epoch,at,resumeId) {
+  function nightCorrectionsFor(epoch,at) {
     if (!data.armed || epoch === undefined) return new Set()
     const attempts = new Map()
     for (const entry of data.history) {
-      if (entry.nightEpoch !== epoch || !['scene-change','scene-retry','night-recovery','night-manual-expiry'].includes(entry.trigger) ||
+      if (entry.nightEpoch !== epoch || !['scene-change','scene-retry','night-recovery','night-manual-expiry','night-resume'].includes(entry.trigger) ||
           entry.status === 'preview') continue
       const time = Date.parse(entry.sentAt ?? entry.at)
       if (!Number.isFinite(time)) continue
@@ -112,7 +112,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     return new Set([...blinds.keys()].filter(id => {
       const attempt = attempts.get(id)
       const interval = attempt?.count >= NIGHT_QUICK_ATTEMPTS ? NIGHT_RETRY_BACKOFF : NIGHT_RETRY_INTERVAL
-      return id === resumeId || !attempt || at - attempt.last >= interval
+      return !attempt || at - attempt.last >= interval
     }))
   }
 
@@ -123,13 +123,30 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     if (target === 100 && (features & 2)) return 'close_cover'
   }
 
-  async function run(trigger, scene, resumeId) {
+  function directMovement(blind,target,{at,trigger,reason,nightEpoch}) {
+    const state = states.get(blind.entityId)
+    const raw = state?.attributes?.current_position
+    const features = state?.attributes?.supported_features
+    const available = state && !['unknown','unavailable'].includes(state.state)
+    const canSetPosition = features === undefined || Boolean(features & 4)
+    const service = trigger === 'night-resume' && (features & 2) ? 'close_cover' : endpointService(blind.entityId,target)
+    const error = !available ? 'Blind is unavailable.' :
+      !canSetPosition && !service ? 'Blind does not support this movement.' : undefined
+    return {
+      at, trigger, reason, nightEpoch, entityId:blind.entityId, name:blind.name,
+      previous:Number.isFinite(raw) ? fromDevicePosition(blind,raw) : undefined,
+      target, position:toDevicePosition(blind,target), service,
+      status:error ? 'error' : 'pending', error,
+    }
+  }
+
+  async function run(trigger, scene, summaryOnly = false) {
     if (!connected || !config) return
     const timestamp = now()
     const seenScene = states.get(config.entities.dayNightScene)
     if (!sceneState(seenScene?.state)) return
     const nightEpoch = nightEpochFor(seenScene)
-    const nightCorrections = scene ? new Set() : nightCorrectionsFor(nightEpoch,timestamp,resumeId)
+    const nightCorrections = scene ? new Set() : nightCorrectionsFor(nightEpoch,timestamp)
     const values = new Map([[SUMMARY_KEY,data.summary]])
     const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
     const locks = {global:data.locks.global,zones:config.zones.map(zoneLock)}
@@ -140,6 +157,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     const commands = scene ? engine.onSceneChange(scene) : engine.onScheduleEvent()
     const summary = {...store.get(SUMMARY_KEY), armed:data.armed}
     data.summary = summary
+    if (summaryOnly) {save();return}
     record('runs', summary)
     const entries = commands.map(command => {
       const scene = isSceneCommand(command)
@@ -371,17 +389,26 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     },
     resumeNightBlind({zoneId,entityId} = {}) {
       return enqueue(async () => {
-        if (!connected || !data.armed || !nightEpochFor(states.get(config?.entities.dayNightScene))) {
-          throw new Error('Night control is not active.')
-        }
+        if (!connected) throw new Error('Home Assistant is disconnected.')
+        const nightEpoch = nightEpochFor(states.get(config?.entities.dayNightScene))
+        if (nightEpoch === undefined) throw new Error('The night scene is not active.')
         const zone = typeof zoneId === 'string' && config?.zones.find(zone => String(zone.id) === zoneId)
-        if (!zone?.blinds.some(blind => blind.entityId === entityId)) throw new Error('Unknown blind in zone.')
-        if (!(data.manualMoves[entityId] + MANUAL_LOCK_MS > now())) throw new Error('The manual lock has already ended.')
+        const blind = zone?.blinds.find(blind => blind.entityId === entityId)
+        if (!blind) throw new Error('Unknown blind in zone.')
+        const timestamp = now()
+        if (!(data.manualMoves[entityId] + MANUAL_LOCK_MS > timestamp)) throw new Error('The manual lock has already ended.')
+        const entry = directMovement(blind,100,{
+          at:new Date(timestamp).toISOString(),trigger:'night-resume',reason:'Resume and close',nightEpoch,
+        })
+        record('history',entry)
+        save()
+        await sendEntries([entry])
+        if (entry.status !== 'accepted') throw new Error(entry.error)
         delete data.manualMoves[entityId]
         log('info','control','Manual lock cleared: ' + entityId)
         save()
         scheduleManualExpiry()
-        await run('schedule',undefined,entityId)
+        await run('schedule',undefined,true)
         return {ok:true}
       })
     },
@@ -396,23 +423,9 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         const at = new Date(now()).toISOString()
         const selected = entityId === undefined ? zone.blinds : zone.blinds.filter(blind => blind.entityId === entityId)
         if (!selected.length) throw new Error('Unknown blind in zone.')
-        const entries = selected.map(blind => {
-          const state = states.get(blind.entityId)
-          const raw = state?.attributes?.current_position
-          const features = state?.attributes?.supported_features
-          const available = state && !['unknown','unavailable'].includes(state.state)
-          const canSetPosition = features === undefined || Boolean(features & 4)
-          const service = endpointService(blind.entityId,target)
-          const error = !available ? 'Blind is unavailable.' :
-            !canSetPosition && !service ? 'Blind does not support this movement.' : undefined
-          return {
-            at, trigger:'manual', entityId:blind.entityId, name:blind.name,
-            previous:Number.isFinite(raw) ? fromDevicePosition(blind,raw) : undefined,
-            target, position:toDevicePosition(blind,target), service,
-            reason:action === 'preset' ? zone.manualPreset.name : action === 'open' ? 'Open zone' : 'Close zone',
-            status:error ? 'error' : 'pending', error,
-          }
-        })
+        const entries = selected.map(blind => directMovement(blind,target,{
+          at,trigger:'manual',reason:action === 'preset' ? zone.manualPreset.name : action === 'open' ? 'Open zone' : 'Close zone',
+        }))
         for (const entry of entries) record('history',entry)
         save()
         await sendEntries(entries)

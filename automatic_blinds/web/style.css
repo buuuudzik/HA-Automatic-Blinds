@@ -23,7 +23,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 .brand-icon, .connection-icon { display: grid; place-items: center; flex: 0 0 2rem; width: 2rem; height: 2rem; border-radius: .6rem; }
 .brand-icon { background: var(--tint); color: var(--accent); }
 .brand-icon .icon { width: 1.12rem; height: 1.12rem; }
-.header-actions, .actions, .control, .control-title, .zone-head, .blind-head, .reading {
+.header-actions, .actions, .control, .control-title, .zone-head, .blind-head {
   display: flex; align-items: center; gap: 12px;
 }
 .header-actions { gap: .45rem; }
@@ -71,7 +71,6 @@ main { display: grid; gap: 14px; padding-block: .7rem 2rem; }
 .zones { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(320px,100%),1fr)); gap: 14px; }
 .blinds { display: grid; gap: 10px; margin-top: 12px; }
 .blind { padding: 11px; background: var(--bg); border-radius: 10px; }
-.reading { margin: 8px 0; font-size: 13px; justify-content: space-between; }
 meter { flex: 1; min-width: 24px; height: 12px; accent-color: var(--accent); }
 summary .icon { vertical-align: middle; margin-inline-end: .4em; }
 summary { cursor: pointer; font-weight: 650; }
@@ -171,12 +170,14 @@ td:first-child { white-space: nowrap; }
 .global-controls .lock-panel { margin: 0; }
 .lock-title { font-size: .88rem; }
 .lock-toggles, .lock-durations, .lock-timer { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-.lock-toggles button, .lock-durations button, .lock-countdown button, .lock-timer select {
+.lock-toggles button, .lock-durations button, .lock-countdown button, .lock-timer select, .lock-menu {
   min-height: 2rem; padding: .3rem .5rem; font-size: .84rem;
 }
 .lock-toggles button[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
 .lock-toggles button[aria-pressed="false"] { color: var(--amber); background: var(--sand); }
 .lock-toggles button[aria-pressed="false"] .icon { color: inherit; }
+.lock-menu { justify-self: start; }
+.lock-menu[aria-expanded="true"] .icon:last-child { transform: rotate(180deg); }
 .lock-timer label { display: inline-flex; gap: .35rem; align-items: center; font-size: .84rem; }
 .lock-countdown { background: var(--sand); color: var(--amber); padding: .45rem .6rem; border-radius: 8px; }
 .lock-countdown .zone-head { gap: .35rem; margin: 0; }
@@ -195,8 +196,15 @@ td:first-child { white-space: nowrap; }
 .widget-snippet pre { margin: 0; padding: .4rem .55rem; background: var(--bg); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .widget-step button { min-height: 2rem; padding: .3rem .6rem; }
 .blind-visual-row { display: grid; grid-template-columns: 90px minmax(0,1fr); align-items: center; gap: .55rem; padding-block: .35rem .15rem; }
-.blind-visual-row .reading { flex-wrap: wrap; gap: .25rem .4rem; margin: 0; }
-.blind-visual-row .reading meter { flex-basis: 100%; order: 2; }
+.blind-readings { display: grid; gap: .25rem; min-width: 0; margin: 0; font-size: .79rem; }
+.blind-readings > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem .45rem; }
+.blind-reading-label { display: inline-flex; align-items: center; gap: .3rem; }
+.blind-reading-label .icon { width: .9rem; height: .9rem; }
+.blind-reading-value { margin: 0; font-variant-numeric: tabular-nums; }
+.blind-current .blind-reading-value { font-size: 1.15rem; font-weight: 750; color: var(--accent); }
+.blind-target { color: var(--muted); }
+.blind-target .blind-reading-value { font-weight: 600; }
+.blind-readings meter { width: 100%; }
 blind-visual { display: block; min-width: 0; }
 blind-visual canvas { display: block; width: 100%; height: auto; }
 .editor-blind-preview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }

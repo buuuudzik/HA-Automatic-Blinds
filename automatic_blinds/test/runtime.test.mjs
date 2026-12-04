@@ -544,8 +544,8 @@ test('night startup closes an open blind without any earlier scene command',asyn
   assert.equal(calls[0].service_data.position,0)
 })
 
-test('resume clears only the selected manual lock and closes without waiting for the retry interval',async t => {
-  const {runtime,calls,snapshot,coverChange,setTime} = fixture(t)
+test('resume closes the selected blind while automation is paused and clears its manual lock',async t => {
+  const {runtime,calls,snapshot,coverChange,setTime,onCall} = fixture(t)
   snapshot({scene:'off',position:70,sceneUpdated:at - 300000})
   await runtime.import(config)
   await runtime.arm(true)
@@ -554,8 +554,14 @@ test('resume clears only the selected manual lock and closes without waiting for
   await runtime.evaluate()
   assert.equal(calls.length,1)
   assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+  await runtime.arm(false)
+  onCall(() => {throw new Error('Home Assistant: service unavailable')})
+  await assert.rejects(runtime.resumeNightBlind({zoneId:'living-room',entityId:cover}),/service unavailable/)
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+  onCall(undefined)
   await runtime.resumeNightBlind({zoneId:'living-room',entityId:cover})
-  assert.equal(calls.length,2)
-  assert.equal(calls[1].service_data.position,0)
+  assert.equal(runtime.status().armed,false)
+  assert.equal(calls.length,3)
+  assert.equal(calls[2].service_data.position,0)
   assert.equal(runtime.status().summary.zones[0].blinds[0].lockedUntil,undefined)
 })
