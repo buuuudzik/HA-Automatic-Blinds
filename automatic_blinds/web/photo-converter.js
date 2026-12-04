@@ -11,6 +11,8 @@ const PROFILE_KEY = 'automatic-blinds-camera-profiles'
 const defaults = {format:'fisheye',lens:'equidistant',fov:180,centerX:.5,centerY:.5,diameter:1,
   tilt:0,tiltDirection:0,roll:0,azimuth:0,mirrored:false,exposure:0,contrast:0,guides:true}
 const profileFields = ['format','lens','fov','centerX','centerY','diameter','elevation','radial']
+const cropFields = ['left','top','diameter']
+const poseFields = ['tilt','tiltDirection']
 const canvas = (width,height = width) => Object.assign(document.createElement('canvas'),{width,height})
 const formatCalibration = (elevation = [],radial = [0,0,0,0]) =>
   '{\n  "elevation": [' + (elevation.length ? '\n' + elevation.map(point => '    ' + JSON.stringify(point)).join(',\n') + '\n  ' : '') +
@@ -95,6 +97,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   const option = (value,label,selected) => `<option value="${escape(value)}" ${selected ? 'selected' : ''}>${escape(label)}</option>`
   const field = (label,content) => `<label class="editor-field">${escape(t(label))}${content}</label>`
   const button = (action,label,symbol) => `<button type="button" data-photo="${action}">${icon(symbol)}${escape(t(label))}</button>`
+  const selectedProfile = () => profiles.find(profile => profile.name === chosen)
+  const hasSavedCrop = profile => cropFields.every(key => Number.isFinite(profile?.crop?.[key])) && profile.crop.diameter > 0
+  const hasSavedPose = profile => poseFields.every(key => Number.isFinite(profile?.pose?.[key]))
   const photos = () => zones.find(zone => String(zone.id) === zoneId)?.solarMap?.windows ?? []
   const sliderValue = key => Number(Number(settings[key]).toFixed(2))
   const slider = (key,label,min,max,step = 1) => field(label,
@@ -107,6 +112,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     `<input data-capture="${key}" type="${type}" ${attributes} value="${escape(capture[key])}">`
 
   function render() {
+    const profile = selectedProfile()
+    const canApplyProfile = source && !crop && settings.format === 'fisheye'
     const bearingOpen = root.querySelector('#photo-measured-bearing')?.open
     const poseOpen = root.querySelector('#photo-camera-pose')?.open
     const solarOpen = root.querySelector('#photo-sun-calibration')?.open
@@ -250,6 +257,11 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
             ${profiles.map(profile => option(profile.name,profile.name,profile.name === chosen)).join('')}</select>`)}
           ${field('photoProfileName',`<input id="photo-profile-name" maxlength="60" value="${escape(profileName)}">`)}
         </div>
+        <p class="muted">${escape(t('photoProfileReuseHint'))}</p>
+        <div class="actions">
+          <button type="button" data-photo="apply-profile-crop" ${canApplyProfile && hasSavedCrop(profile) && Math.min(original.width,original.height) >= 16 ? '' : 'disabled'}>${icon('overview')}${escape(t('photoApplySavedCrop'))}</button>
+          <button type="button" data-photo="apply-profile-pose" ${canApplyProfile && hasSavedPose(profile) ? '' : 'disabled'}>${icon('compass')}${escape(t('photoApplySavedPose'))}</button>
+        </div>
         <p class="muted">${escape(t('photoTableHint'))}</p>
         ${field('photoCorrection',`<textarea id="photo-calibration" rows="8" spellcheck="false">${escape(storedCalibration)}</textarea>`)}
         <div class="actions">${button('legacy','photoLegacy','download')}${button('save-profile','photoSaveProfile','save')}${button('reset-calibration','photoResetCorrection','close')}</div>
@@ -341,7 +353,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       y:((event.clientY-rect.top)*SIZE/rect.height-box.y)/box.scale}
   }
 
-  function finishCrop(next) {
+  function finishCrop(next,focus = 'crop-open') {
     const previous = appliedCrop
     const oldOrigin = previous ? [previous.x-previous.radius,previous.y-previous.radius] : [0,0]
     const newOrigin = next ? [next.x-next.radius,next.y-next.radius] : [0,0]
@@ -376,7 +388,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     pickingNorth = false
     issue = ''
     render()
-    root.querySelector('[data-photo="crop-open"]')?.focus({preventScroll:true})
+    root.querySelector(`[data-photo="${focus}"]`)?.focus({preventScroll:true})
   }
 
   function drawSource(projection,frame) {
@@ -686,6 +698,17 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     pending = requestAnimationFrame(() => {pending = undefined; draw()})
   }
 
+  function applyProfileLens(profile) {
+    if (!profile) return
+    const saved = profile.settings
+    for (const key of ['format','lens','fov']) settings[key] = saved[key] ?? defaults[key]
+    if (!appliedCrop && !Object.hasOwn(profile,'pose')) {
+      for (const key of ['centerX','centerY','diameter']) settings[key] = saved[key] ?? defaults[key]
+    }
+    storedCalibration = formatCalibration(saved.elevation,saved.radial)
+    profileName = profile.name
+  }
+
   async function load(file) {
     if (!file) return
     const generation = ++request
@@ -718,9 +741,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       viewerPick = ''
       issue = ''
       flash = ''
-      const previous = {...settings}
-      settings = {...defaults,...(chosen ? Object.fromEntries(profileFields.filter(key => key in previous).map(key => [key,previous[key]])) : {})}
-      if (!chosen) settings.format = Math.abs(image.naturalWidth/image.naturalHeight-2) < .07 ? 'panorama' : 'fisheye'
+      settings = {...defaults,format:Math.abs(image.naturalWidth/image.naturalHeight-2) < .07 ? 'panorama' : 'fisheye'}
+      applyProfileLens(selectedProfile())
       pickingNorth = false
       render()
     } catch {
@@ -850,15 +872,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       else render()
     } else if (input.id === 'photo-profile') {
       chosen = input.value
-      const profile = profiles.find(item => item.name === chosen)
-      if (profile) {
-        solarResult = undefined
-        for (const key of profileFields.filter(key => key !== 'radial' && key !== 'elevation')) settings[key] = profile.settings[key]
-        storedCalibration = formatCalibration(profile.settings.elevation,profile.settings.radial)
-        profileName = profile.name
-        if (appliedCrop && settings.format !== 'fisheye') return finishCrop()
-        if (appliedCrop) Object.assign(settings,{centerX:.5,centerY:.5,diameter:1})
-      }
+      solarResult = undefined
+      applyProfileLens(selectedProfile())
+      if (appliedCrop && settings.format !== 'fisheye') return finishCrop()
       render()
     }
   })
@@ -1072,6 +1088,27 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       root.querySelector(`[data-photo="${action}"]`)?.focus({preventScroll:true})
       return
     }
+    if (action === 'apply-profile-crop' || action === 'apply-profile-pose') {
+      if (!source || crop || settings.format !== 'fisheye') return
+      const profile = selectedProfile()
+      if (action === 'apply-profile-crop') {
+        if (!hasSavedCrop(profile) || Math.min(original.width,original.height) < 16) return
+        const {left,top,diameter} = profile.crop
+        const radius = diameter * Math.min(original.width,original.height) / 2
+        cropFree = true
+        setCrop({radius,x:left*original.width+radius,y:top*original.height+radius})
+        flash = 'photoSavedCropApplied'
+        return finishCrop(crop,action)
+      }
+      if (!hasSavedPose(profile)) return
+      settings.tilt = limit(profile.pose.tilt,0,180)
+      settings.tiltDirection = limit(profile.pose.tiltDirection,0,360)
+      solarResult = undefined
+      flash = 'photoSavedPoseApplied'
+      render()
+      root.querySelector(`[data-photo="${action}"]`)?.focus({preventScroll:true})
+      return
+    }
     if (action === 'reset-orbit') {
       orbit = {...defaultOrbit}
       drawPoseModel()
@@ -1098,7 +1135,13 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         if (!name) throw Error('photoMissingProfileName')
         const model = {...settings,...calibration(storedCalibration)}
         sourceProjection(100,100,model)
-        const entry = {name,settings:Object.fromEntries(profileFields.map(key => [key,model[key]]))}
+        const entry = {name,settings:Object.fromEntries(profileFields.map(key => [key,model[key]])),
+          pose: settings.format === 'fisheye' ? {tilt:settings.tilt,tiltDirection:settings.tiltDirection} : null}
+        if (appliedCrop) {
+          const {x,y,radius} = appliedCrop
+          entry.crop = {left:(x-radius)/original.width,top:(y-radius)/original.height,
+            diameter:radius*2/Math.min(original.width,original.height)}
+        }
         const next = [...profiles.filter(profile => profile.name !== name),entry]
         localStorage.setItem(PROFILE_KEY,JSON.stringify(next))
         profiles = next
