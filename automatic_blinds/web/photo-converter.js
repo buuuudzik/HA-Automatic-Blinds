@@ -9,7 +9,7 @@ const limit = (value,min,max) => Math.min(max,Math.max(min,value))
 const azimuth360 = value => (value % 360 + 360) % 360
 const PROFILE_KEY = 'automatic-blinds-camera-profiles'
 const defaults = {format:'fisheye',lens:'equidistant',fov:180,centerX:.5,centerY:.5,diameter:1,
-  tilt:0,roll:0,azimuth:0,mirrored:false,exposure:0,contrast:0,guides:true}
+  tilt:0,tiltDirection:0,roll:0,azimuth:0,mirrored:false,exposure:0,contrast:0,guides:true}
 const profileFields = ['format','lens','fov','centerX','centerY','diameter','elevation','radial']
 const canvas = (width,height = width) => Object.assign(document.createElement('canvas'),{width,height})
 const formatCalibration = (elevation = [],radial = [0,0,0,0]) =>
@@ -77,6 +77,7 @@ function paintGuides(ctx,grid,showDirections = true) {
 
 export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   let original, crop, appliedCrop, cropDrag
+  let bearingValid = false
   let source, filename = '', request = 0, pending, clean, coverage = 0
   let settings = {...defaults}, storedCalibration = emptyCalibration, issue = '', pickingNorth = false
   let profiles = loadProfiles(), chosen = '', profileName = ''
@@ -102,6 +103,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     `<input data-capture="${key}" type="${type}" ${attributes} value="${escape(capture[key])}">`
 
   function render() {
+    const poseOpen = root.querySelector('#photo-camera-pose')?.open
     const solarOpen = root.querySelector('#photo-sun-calibration')?.open
     const focus = root.contains(document.activeElement) ? document.activeElement?.dataset.setting : undefined
     const details = root.querySelector('#photo-calibration-details')?.open
@@ -140,6 +142,16 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
             <button type="button" data-photo="reset-north" ${settings.reference || pickingNorth || viewerPick ? '' : 'disabled'}>${icon('history')}${escape(t('photoResetNorth'))}</button>
           </div>
           <p class="muted" id="photo-hint"></p>
+          ${settings.format === 'fisheye' ? `
+            <details id="photo-camera-pose" ${poseOpen ? 'open' : ''}>
+              <summary>${escape(t('photoCameraPose'))}</summary>
+              <p class="muted">${escape(t('photoPoseHint'))}</p>
+              <div class="editor-grid">
+                ${slider('tilt','photoCameraTilt',0,180)}
+                ${slider('tiltDirection','photoTiltDirection',0,360)}
+              </div>
+              ${button('reset-pose','photoResetPose','history')}
+            </details>` : ''}
         </article>
         <article class="photo-view">
           <div class="zone-head"><h3>${escape(t(outputMode === 'viewer' ? 'photoLookAround' : 'photoResult'))}</h3></div>
@@ -165,6 +177,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
             </div>
             <p class="muted" id="photo-viewer-hint">${escape(t({north:'photoNorthClickHint',sun:'photoSunClickHint'}[viewerPick] ?? 'photoViewerHint'))}</p>
             <output class="muted" id="photo-viewer-direction"></output>
+            <p class="muted" id="photo-viewer-compass"></p>
             <details id="photo-sun-calibration" ${solarOpen || viewerPick === 'sun' ? 'open' : ''}>
               <summary>${escape(t('photoSunCalibration'))}</summary>
               <div class="editor-grid">
@@ -231,7 +244,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   function refreshStatus() {
     const hint = root.querySelector('#photo-hint')
     if (!hint) return
-    hint.textContent = t(pickingNorth ? 'photoPickNorthSource' : settings.reference ? 'photoNorthConfirmed' : 'photoNorthNeeded')
+    hint.textContent = t(pickingNorth ? 'photoPickNorthSource' : bearingValid ? 'photoNorthConfirmed' : 'photoNorthNeeded')
     root.querySelector('[data-photo="reset-north"]').disabled = !settings.reference && !pickingNorth && !viewerPick
     root.querySelector('#photo-source').classList.toggle('picking-north',pickingNorth)
     const message = root.querySelector('#photo-issue')
@@ -246,8 +259,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     notice.textContent = flash ? t(flash) : ''
     root.querySelector('#photo-coverage').textContent = source && clean ?
       t('photoCoverage').replace('{percent}',Math.round(coverage * 100)) : ''
-    root.querySelector('[data-photo="apply"]').disabled = Boolean(crop) || !source || !clean || !settings.reference || !zoneId || Boolean(issue)
-    root.querySelector('[data-photo="export"]').disabled = Boolean(crop) || !source || !clean || !settings.reference || Boolean(issue)
+    root.querySelector('[data-photo="apply"]').disabled = Boolean(crop) || !source || !clean || !settings.reference || !bearingValid || !zoneId || Boolean(issue)
+    root.querySelector('[data-photo="export"]').disabled = Boolean(crop) || !source || !clean || !settings.reference || !bearingValid || Boolean(issue)
   }
 
   function sourceBox(image = source) {
@@ -364,6 +377,17 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       g.stroke()
       g.setLineDash([])
     }
+    const zenith = settings.tilt && projection?.pixel(frame.up)
+    if (zenith) {
+      const [x,y] = zenith
+      g.fillStyle = '#7ce4ff'
+      g.strokeStyle = '#152323'
+      g.lineWidth = 2
+      g.beginPath()
+      g.arc(box.x + x*box.scale,box.y + y*box.scale,6,0,2*Math.PI)
+      g.fill()
+      g.stroke()
+    }
     const mark = settings.reference
     if (mark) {
       g.lineWidth = 2
@@ -382,25 +406,40 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     ctx.font = 'bold 15px system-ui'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    for (const [label,azimuth] of directions) {
-      const point = domePoint(look,azimuth,0)
-      if (!point) continue
-      const [x,y] = point
+    const markers = directions.map(([label,azimuth]) => ({
+      label, exact:domePoint(look,azimuth,0), rim:domePoint(look,azimuth,0,true),
+    }))
+    const placed = []
+    const color = bearingValid ? '#fff' : '#ffe09c'
+    // Keep exact markers in place first, then spread coincident off-screen labels along the rim.
+    for (const {label,exact,rim} of [...markers.filter(marker => marker.exact),...markers.filter(marker => !marker.exact)]) {
+      const [x,y] = exact ?? rim
       const px = radius * (1+x), py = radius * (1-y)
       const inset = Math.min(1,.87 / Math.max(Math.hypot(x,y),.01))
-      const labelX = radius * (1+x*inset)
-      const labelY = radius * (1-y*inset) - (inset === 1 ? 17 : 0)
-      ctx.strokeStyle = '#fff'
+      let labelX = radius * (1+x*inset)
+      let labelY = radius * (1-y*inset) - (inset === 1 ? 17 : 0)
+      if (!exact) {
+        const angle = Math.atan2(y,x)
+        for (const offset of [0,.17,-.17,.34,-.34,.51,-.51]) {
+          labelX = radius * (1+.87*Math.cos(angle+offset))
+          labelY = radius * (1-.87*Math.sin(angle+offset))
+          if (placed.every(([cx,cy]) => Math.hypot(labelX-cx,labelY-cy) >= 26)) break
+        }
+      }
+      placed.push([labelX,labelY])
+      ctx.strokeStyle = color
       ctx.lineWidth = 2
+      ctx.setLineDash(exact ? [] : [3,3])
       ctx.beginPath()
       ctx.moveTo(px,py)
       ctx.lineTo(labelX,labelY)
       ctx.stroke()
-      ctx.fillStyle = '#142322e8'
       ctx.beginPath()
       ctx.arc(labelX,labelY,12,0,2*Math.PI)
+      ctx.fillStyle = '#142322ef'
       ctx.fill()
-      ctx.fillStyle = '#fff'
+      ctx.stroke()
+      ctx.fillStyle = color
       ctx.fillText(label,labelX,labelY)
     }
     ctx.restore()
@@ -412,7 +451,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const ctx = node.getContext('2d')
     const result = renderDome(sky,VIEW_SIZE,look)
     ctx.putImageData(new ImageData(result,VIEW_SIZE,VIEW_SIZE),0,0)
-    if (settings.reference) paintDomeCompass(ctx)
+    paintDomeCompass(ctx)
     const center = VIEW_SIZE / 2
     ctx.strokeStyle = viewerPick ? '#76efaf' : '#fff'
     ctx.lineWidth = 2
@@ -429,7 +468,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const cardinal = directions[Math.round(heading / 90) % 4][0]
     root.querySelector('#photo-viewer-direction').textContent =
       elevation === 90 ? t('photoViewerZenith') :
-        (settings.reference ? cardinal + ` · Az ${heading}° · ` : '') + `El ${elevation}°`
+        (bearingValid ? cardinal + ` · Az ${heading}° · ` : '') + `El ${elevation}°`
+    root.querySelector('#photo-viewer-compass').textContent = bearingValid ? t('photoCompassLegend') :
+      t('photoCompassApproximate') + ' ' + t('photoCompassLegend')
     node.classList.toggle('mark-north',Boolean(viewerPick))
     node.classList.toggle('dragging',Boolean(drag?.moved))
   }
@@ -491,30 +532,32 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     if (!source || root.hidden || crop) return
     clean = undefined
     sky = undefined
+    bearingValid = false
     try {
       const model = {...settings,...calibration(storedCalibration)}
-      const sampled = skySource(source,model)
-      const {projection,frame} = sampled
+      sky = skySource(source,model)
+      const {projection,frame} = sky
       if (settings.reference) {
         const ray = projection.ray(settings.reference.x*source.width,settings.reference.y*source.height)
-        if (!ray || Math.abs(ray.reduce((sum,n,i) => sum + n*frame.up[i],0)) > .995) throw Error('photoInvalidBearing')
+        bearingValid = Boolean(ray) && Math.abs(ray.reduce((sum,n,i) => sum + n*frame.up[i],0)) <= .995
+        if (!bearingValid) sky = skySource(source,{...model,reference:undefined,azimuth:0})
       }
-      sky = sampled
       if (!lookReady && outputMode === 'viewer') resetView()
       const result = convertSky(source,SIZE,model,sky)
       coverage = result.coverage
       clean = canvas(SIZE)
       clean.getContext('2d').putImageData(new ImageData(result.data,SIZE,SIZE),0,0)
-      drawSource(projection,frame)
+      drawSource(projection,sky.frame)
       if (outputMode === 'circle') {
         const ctx = root.querySelector('#photo-output').getContext('2d')
         ctx.clearRect(0,0,SIZE,SIZE)
         ctx.drawImage(clean,0,0)
-        paintGuides(ctx,settings.guides,Boolean(settings.reference))
+        paintGuides(ctx,settings.guides,bearingValid)
       } else {
         drawViewer()
       }
-      if (['photoBadTable','photoBadRadial','photoInvalidBearing','photoInvalidLevel'].includes(issue)) issue = ''
+      if (settings.reference && !bearingValid) issue = 'photoPoseInvalidNorth'
+      else if (['photoBadTable','photoBadRadial','photoInvalidBearing','photoInvalidLevel','photoPoseInvalidNorth'].includes(issue)) issue = ''
     } catch (error) {
       issue = error.message
       drawSource()
@@ -813,7 +856,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     if (action === 'export' || action === 'apply') {
       if (crop) return
       draw()
-      if (!clean || !settings.reference || issue) return
+      if (!clean || !settings.reference || !bearingValid || issue) return
       return action === 'export' ? exportPNG() : apply()
     }
     if (action === 'source-mark-north' || action === 'reset-north') {
@@ -822,6 +865,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       issue = ''
       if (action === 'reset-north') {
         delete settings.reference
+        bearingValid = false
         settings.azimuth = defaults.azimuth
         solarResult = undefined
         solarIssue = ''
@@ -829,6 +873,14 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       }
       render()
       root.querySelector('[data-photo="source-mark-north"]')?.focus({preventScroll:true})
+      return
+    }
+    if (action === 'reset-pose') {
+      settings.tilt = defaults.tilt
+      settings.tiltDirection = defaults.tiltDirection
+      solarResult = undefined
+      render()
+      root.querySelector('[data-photo="reset-pose"]')?.focus({preventScroll:true})
       return
     }
     if (action === 'legacy' || action === 'reset-calibration') solarResult = undefined

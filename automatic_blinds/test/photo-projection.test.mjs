@@ -26,6 +26,10 @@ test('camera frame maps a marked eastern landmark, centers zenith and can level 
   pointNear(skyRay(frame,0,0),[0,1,0])
   const horizontal = cameraFrame(model,200,200,{...settings,tilt:90,horizon:[{x:.5,y:.5},{x:.9,y:.5}]})
   pointNear(horizontal.up,[0,1,0])
+  for (const [direction,expected] of [[0,[100,50]],[90,[150,100]],[180,[100,150]],[270,[50,100]],[360,[100,50]]]) {
+    const tilted = cameraFrame(model,200,200,{...settings,tilt:45,tiltDirection:direction})
+    pointNear(model.pixel(tilted.up),expected)
+  }
   assert.throws(() => cameraFrame(model,200,200,{...settings,horizon:[{x:.5,y:.5},{x:.5,y:.5}]}),/photoInvalidLevel/)
 })
 
@@ -41,6 +45,9 @@ test('panorama covers the entire sky disc while a sideways single fisheye leaves
   const pin = domePoint(eastHorizon,90,0)
   pointNear(domeBearing(eastHorizon,...pin),[90,0])
   assert.equal(domePoint(eastHorizon,270,0),undefined)
+  pointNear(domePoint(eastHorizon,270,0,true),[0,1])
+  pointNear(domePoint({yaw:0,pitch:0,fov:35},180,0,true),[0,-1])
+  pointNear(domePoint({yaw:0,pitch:0,fov:35},90,0,true),[1,0])
   assert.equal(domeBearing(zenith,0,0)[1],90)
   assert.equal(domeBearing(zenith,1,1),undefined)
   assert.equal(domeBearing({yaw:0,pitch:0,fov:80},0,-.5),undefined)

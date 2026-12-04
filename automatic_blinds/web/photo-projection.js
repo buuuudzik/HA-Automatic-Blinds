@@ -145,12 +145,13 @@ export function sourceProjection(width,height,settings) {
 }
 
 export function cameraFrame(projection,width,height,settings) {
-  const {format,tilt,roll,azimuth,reference,zenith,horizon,mirrored} = settings
+  const {format,tilt,roll,tiltDirection,azimuth,reference,zenith,horizon,mirrored} = settings
   const pointRay = point => point && projection.ray(point.x * width,point.y * height)
   const angle = tilt * RAD
   const rollAngle = roll * RAD
+  const tiltAngle = tiltDirection === undefined ? rollAngle : tiltDirection * RAD
   const assumedUp = format === 'panorama' ? [Math.sin(rollAngle),Math.cos(rollAngle),0] :
-    [Math.sin(rollAngle) * Math.sin(angle),Math.cos(rollAngle) * Math.sin(angle),Math.cos(angle)]
+    [Math.sin(tiltAngle) * Math.sin(angle),Math.cos(tiltAngle) * Math.sin(angle),Math.cos(angle)]
   const horizonRays = horizon?.map(pointRay)
   let levelUp
   if (horizonRays?.length === 2 && horizonRays.every(Boolean)) {
@@ -215,7 +216,7 @@ export function domeBearing(view,x,y) {
 }
 
 // Project a geographic direction into the same circular viewport used to sample the dome.
-export function domePoint({yaw,pitch,fov},azimuth,elevation) {
+export function domePoint({yaw,pitch,fov},azimuth,elevation,clampToRim = false) {
   const bearing = (azimuth-yaw) * RAD
   const incline = pitch * RAD
   const height = elevation * RAD
@@ -227,8 +228,10 @@ export function domePoint({yaw,pitch,fov},azimuth,elevation) {
   const distance = Math.hypot(right,up)
   const angle = Math.atan2(distance,depth)
   const extent = fov * RAD / 2
-  if (elevation < 0 || angle > extent + 1e-10) return
-  const scale = distance > 1e-12 ? angle / (extent * distance) : 0
+  const outside = angle > extent + 1e-10
+  if (elevation < 0 || (outside && !clampToRim)) return
+  if (outside && distance <= 1e-12) return [0,-1]
+  const scale = distance > 1e-12 ? Math.min(1,angle / extent) / distance : 0
   return [right * scale,up * scale]
 }
 
