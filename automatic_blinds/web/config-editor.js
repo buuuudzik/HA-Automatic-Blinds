@@ -5,8 +5,9 @@ import {appearances, movements, visualAppearance} from './blind-visual.js'
 const entities = {
   enabledStatus:'input_boolean', sunStatus:'sun', temperature:'sensor',
   dayNightScene:'input_boolean', daySceneHour:'input_datetime',
-  nightSceneHour:'input_datetime', weather:'weather',
+  nightSceneHour:'input_datetime', weather:'weather', humidity:'sensor', porchIlluminance:'sensor',
 }
+const roomActions = ['auto','hold','open','close','winter'].map(value => [value,'roomAction-' + value])
 const required = new Set(['sunStatus','dayNightScene','daySceneHour','nightSceneHour'])
 const solarDefaults = {
   azimuthDirection:180, azimuthMinOffset:-45, azimuthMaxOffset:45,
@@ -93,6 +94,8 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
               integer('settings.sceneMaxConcurrent','sceneMaxConcurrent',draft.settings.sceneMaxConcurrent,1,1000,4) : ''}
             ${integer('settings.shadeDelayMinutes','shadeDelayMinutes',draft.settings.shadeDelayMinutes,0,1440,15)}
             ${check('settings.shadeDirectlyOnDay','shadeDirectlyOnDay',draft.settings.shadeDirectlyOnDay)}
+            ${integer('settings.porchLuxThreshold','porchLuxThreshold',draft.settings.porchLuxThreshold,1,200000,10000)}
+            ${check('settings.usePorchForShading','usePorchForShading',draft.settings.usePorchForShading)}
           </div>
         </section>
         <section class="panel">${title('entities','inputs')}
@@ -137,6 +140,23 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
           </select>
         </label>
       </div>
+      <fieldset class="editor-solar">
+        <legend>${escape(t('roomRules'))}</legend>
+        <div class="editor-grid">
+          ${field(path + '.presenceSensor','presenceSensor',zone.presenceSensor,'pattern="(?:binary_sensor|input_boolean|person|device_tracker)[.][a-z0-9_]+" placeholder="binary_sensor.presence"')}
+          ${field(path + '.indoorTemperature','indoorTemperature',zone.indoorTemperature,'pattern="sensor[.][a-z0-9_]+" placeholder="sensor.room_temperature"')}
+          ${choices(path + '.whenPresent','whenPresent',roomActions,zone.whenPresent ?? 'auto')}
+          ${choices(path + '.whenAbsent','whenAbsent',roomActions,zone.whenAbsent ?? 'auto')}
+          ${field(path + '.winterOutdoorMax','winterOutdoorMax',zone.winterOutdoorMax,'type="number" min="-50" max="60" step="0.1" placeholder="10"')}
+          ${field(path + '.winterIndoorTarget','winterIndoorTarget',zone.winterIndoorTarget,'type="number" min="-50" max="60" step="0.1" placeholder="21"')}
+        </div>
+      </fieldset>
+      <fieldset class="editor-solar">
+        <legend>${escape(t('contactProtection'))}</legend>
+        ${field(path + '.contactSensors','zoneContactSensors',zone.contactSensors?.join(', '),'placeholder="binary_sensor.door, binary_sensor.window"')}
+        ${check(path + '.allowCloseAfterTwoHours','allowCloseAfterTwoHours',zone.allowCloseAfterTwoHours)}
+        <p class="muted">${escape(t('contactRuleHint'))}</p>
+      </fieldset>
       <div class="editor-solar">
         ${check(path + '.manualPreset','zonePreset',Boolean(zone.manualPreset))}
         ${zone.manualPreset ? `<div class="editor-grid">
@@ -171,6 +191,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             ${choices(key + '.movement','movement',movements.map(value => [value,'movement-' + value]),blind.movement ?? 'top')}
             ${check(key + '.positionInversed','positionInversed',blind.positionInversed)}
             ${check(key + '.hasDayNightStripes','hasDayNightStripes',blind.hasDayNightStripes)}
+            ${field(key + '.contactSensors','blindContactSensors',blind.contactSensors?.join(', '),'placeholder="binary_sensor.door"')}
           </div>
           <div class="editor-blind-preview">
             <blind-visual data-blind-preview="${key}" aria-label="${escape(t('widgetPreview'))}" role="img"
@@ -217,10 +238,11 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       render(`[data-path="${path}"]`)
       return
     }
-    const value = input.type === 'checkbox' ? input.checked :
+    const value = key === 'contactSensors' ? [...new Set(input.value.trim().split(/[ ,]+/).filter(Boolean))] :
+      input.type === 'checkbox' ? input.checked :
       input.type === 'number' && input.value !== '' ? input.valueAsNumber :
       input.tagName === 'SELECT' && key === 'logging' && input.value !== '' ? input.value === 'true' : input.value
-    if (value === '') delete parent[key]
+    if (value === '' || (Array.isArray(value) && !value.length)) delete parent[key]
     else parent[key] = value
     dirty = true
     if (key === 'sceneGrouping' || key === 'isBedroom') {

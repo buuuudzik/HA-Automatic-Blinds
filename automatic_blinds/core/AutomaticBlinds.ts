@@ -97,6 +97,7 @@ export class AutomaticBlinds {
     private manualMoves: Readonly<Record<string, number>> = {},
     private nightRetries: ReadonlySet<string> = new Set(),
     private shadeHolds: ReadonlyMap<string, {until?: number}> = new Map(),
+    private porchLight?: string,
   ) {
     this.inputs = createInputs(states);
   }
@@ -422,6 +423,10 @@ export class AutomaticBlinds {
       };
     }
 
+    if (this.porchLight === "variable" || this.porchLight === "settling") {
+      return { result:"weatherLightHold", reason:"weatherLightHold" };
+    }
+
     const elevation = this.getSunValue("elevation");
     if (elevation === undefined || elevation < MIN_SUN_ELEVATION) {
       return {
@@ -638,6 +643,7 @@ export class AutomaticBlinds {
 
   /** Czy słońce ma zasłaniać strefę, wraz z powodem do logów */
   private shadeDecision(zone: BlindsZone): { shade: boolean; reason: string } {
+    if (this.porchLight === "dim") return { shade:false, reason:"weatherDim" };
     const sun = zone.sunConfig;
     const { entities, settings } = this.config;
     const map = zone.solarMap?.enabled ? zone.solarMap : undefined;

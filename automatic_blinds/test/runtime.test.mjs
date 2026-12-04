@@ -53,8 +53,12 @@ function fixture(t) {
     entity_id:cover,
     new_state:{...state(cover,phase,{...attributes,current_position:position},time),context},
   }})
+  const sensorChange = (id,value,attributes = {}) => listeners.event({data:{
+    entity_id:id,
+    new_state:{...state(id,value,attributes,time),last_changed:new Date(time).toISOString()},
+  }})
   return {
-    runtime,calls,snapshot,sceneChange,coverChange,start,setTime:value => {time = value},
+    runtime,calls,snapshot,sceneChange,coverChange,sensorChange,start,setTime:value => {time = value},
     reject:() => {reject = true},onCall:callback => {onCall = callback},
   }
 }
@@ -159,6 +163,9 @@ test('ingress saves configuration without changing control state and pauses on i
   const marker = await fetch(base + '/sun-marker.js')
   assert.equal(marker.status,200)
   await marker.text()
+  const monitor = await fetch(base + '/api/conditions')
+  assert.equal(monitor.status,200)
+  assert.equal((await monitor.json()).forecastState,'missing')
   const rejected = await fetch(base + '/api/config',{method:'POST',body:'{}'})
   assert.equal(rejected.status,400)
   const imported = await fetch(base + '/api/config',{
@@ -333,6 +340,66 @@ test('a queued day group respects shading locks changed while the earlier group 
   setTime(at + 5_000)
   await runtime.evaluate()
   assert.deepEqual(calls.map(call => [call.target.entity_id,call.service_data?.position]),[[farCover,5],[cover,100]])
+})
+
+test('contact blocks scheduled and manual closing, opens the blind and holds for 15 minutes after closing',async t => {
+  const {runtime,calls,snapshot,sensorChange,setTime} = fixture(t)
+  const input = structuredClone(config)
+  const contact = 'binary_sensor.terrace_door'
+  input.zones[0].blinds[0].contactSensors = [contact]
+  snapshot({scene:'off',position:0,extra:[{...state(contact,'on'),last_changed:new Date(at - 60_000).toISOString()}]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  assert.deepEqual(calls.map(call => call.service_data?.position),[100])
+  assert.deepEqual(await runtime.moveZone({zoneId:'living-room',action:'close'}),{accepted:0,total:1,blocked:1})
+  assert.equal(runtime.status().contactProtections[0].reason,'contactOpen')
+  setTime(at + 2*60*60_000)
+  snapshot({scene:'off',position:100,extra:[{...state(contact,'on'),last_changed:new Date(at).toISOString()}]})
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+  sensorChange(contact,'off')
+  await runtime.evaluate()
+  assert.equal(runtime.status().contactProtections[0].reason,'contactCooldown')
+  setTime(at + 135*60_000 - 1)
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+  setTime(at + 135*60_000)
+  await runtime.evaluate()
+  assert.deepEqual(calls.map(call => call.service_data?.position),[100,0])
+})
+
+test('enabled two-hour contact exception does not bypass other active or unavailable contacts',async t => {
+  const {runtime,calls,snapshot,sensorChange,setTime} = fixture(t)
+  const input = structuredClone(config)
+  const [door,window] = ['binary_sensor.door','binary_sensor.window']
+  Object.assign(input.zones[0],{contactSensors:[door,window],allowCloseAfterTwoHours:true})
+  const contact = (id,value,changed) => ({...state(id,value),last_changed:new Date(changed).toISOString()})
+  snapshot({scene:'off',position:100,extra:[contact(door,'on',at-120*60_000),contact(window,'unavailable',at)]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  assert.equal(runtime.status().contactProtections[0].reason,'contactUnknown')
+  assert.equal(calls.length,0)
+  sensorChange(window,'off')
+  await runtime.evaluate()
+  setTime(at + 15*60_000)
+  await runtime.evaluate()
+  assert.deepEqual(calls.map(call => call.service_data?.position),[0])
+})
+
+test('room presence holds the position or closes the blind independently of solar angle',async t => {
+  const {runtime,calls,snapshot,sensorChange} = fixture(t)
+  const input = structuredClone(config)
+  const presence = 'binary_sensor.office_presence'
+  Object.assign(input.zones[0],{presenceSensor:presence,whenPresent:'hold',whenAbsent:'close'})
+  snapshot({position:100,extra:[state(presence,'on')]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  await runtime.evaluate()
+  assert.equal(calls.length,0)
+  assert.equal(runtime.status().summary.zones[0].blinds[0].reason,'presenceHold')
+  sensorChange(presence,'off')
+  await runtime.evaluate()
+  assert.deepEqual(calls.map(call => call.service_data?.position),[0])
 })
 
 test('night scene starts with the bedroom and automatically releases the next group',async t => {

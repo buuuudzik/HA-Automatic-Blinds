@@ -269,3 +269,17 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 
 .photo-cleanup-list { display: grid; gap: .35rem; padding-inline-start: 1.1rem; }
 .photo-cleanup-list span { margin-inline-end: .5rem; }
+
+.conditions-readings { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap: .75rem; }
+.conditions-readings > div { background: var(--bg); padding: .65rem .8rem; border-radius: 8px; overflow-wrap: anywhere; }
+.conditions-readings dt { color: var(--muted); }
+.conditions-readings dd { margin: .2rem 0 0; font-size: 1.3rem; font-weight: 650; }
+.conditions-trend { margin: 1rem 0 0; }
+.conditions-trend figcaption, .conditions-times { color: var(--muted); }
+.conditions-bars { display: flex; height: 7rem; gap: 1px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.conditions-bars meter { appearance: none; flex: 1; min-width: 1px; width: auto; height: 100%; writing-mode: vertical-lr; direction: rtl; }
+.conditions-bars meter::-webkit-meter-bar { background: transparent; border: 0; border-radius: 0; }
+.conditions-bars meter::-webkit-meter-optimum-value { background: var(--accent); }
+.conditions-bars meter::-moz-meter-bar { background: var(--accent); }
+.conditions-times { display: flex; justify-content: space-between; }
+.conditions-history { max-height: 28rem; overflow: auto; }

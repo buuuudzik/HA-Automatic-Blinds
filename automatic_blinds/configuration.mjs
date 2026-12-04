@@ -5,10 +5,10 @@ import {CELLS, MAX_IMAGE_LENGTH} from './web/solar-grid.js'
 const entityDomains = {
   enabledStatus: 'input_boolean', sunStatus: 'sun', temperature: 'sensor',
   dayNightScene: 'input_boolean', daySceneHour: 'input_datetime',
-  nightSceneHour: 'input_datetime', weather: 'weather',
+  nightSceneHour: 'input_datetime', weather: 'weather', humidity: 'sensor', porchIlluminance: 'sensor',
 }
 const required = new Set(['sunStatus', 'dayNightScene', 'daySceneHour', 'nightSceneHour'])
-const flags = ['logging', 'notBeforeSun', 'notAfterSun', 'sunCorrectionOnlyAtQuarterHours', 'shadeDirectlyOnDay']
+const flags = ['logging', 'notBeforeSun', 'notAfterSun', 'sunCorrectionOnlyAtQuarterHours', 'shadeDirectlyOnDay', 'usePorchForShading']
 const angles = ['azimuthDirection', 'azimuthMinOffset', 'azimuthMaxOffset', 'elevationMin', 'elevationMax']
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const name = value => typeof value === 'string' && value.trim().length > 0
@@ -18,6 +18,12 @@ const optionalFlags = (value, keys) => keys.every(key => value[key] === undefine
 const maskPattern = new RegExp('^[0-3]{' + CELLS + '}$')
 const within = (value,min,max) => Number.isFinite(value) && value >= min && value <= max
 const optionalInteger = (value,min,max) => value === undefined || (Number.isInteger(value) && within(value,min,max))
+
+const roomActions = new Set(['auto','hold','open','close','winter'])
+const presenceDomains = ['binary_sensor','input_boolean','person','device_tracker']
+const validContactSensors = ids => ids === undefined || (Array.isArray(ids) && ids.length <= 24 &&
+  new Set(ids).size === ids.length && ids.every(id => entity(id,'binary_sensor')))
+const optionalTemperature = value => value === undefined || within(value,-50,60)
 
 function validWindow(window) {
   return object(window) && name(window.name) && typeof window.mask === 'string' && window.mask.length === CELLS && maskPattern.test(window.mask) &&
@@ -42,16 +48,23 @@ export function validateConfig(config) {
   }
   if (!optionalFlags(settings, flags) || (settings.minTemp !== undefined && !Number.isFinite(settings.minTemp)) ||
       (settings.sceneGrouping !== undefined && !['limited','bedroom','all'].includes(settings.sceneGrouping)) ||
-      !optionalInteger(settings.sceneMaxConcurrent,1,1000) || !optionalInteger(settings.shadeDelayMinutes,0,1440)) {
+      !optionalInteger(settings.porchLuxThreshold,1,200000) || !optionalInteger(settings.sceneMaxConcurrent,1,1000) || !optionalInteger(settings.shadeDelayMinutes,0,1440)) {
     throw new Error('Invalid automation settings.')
   }
   const zoneIds = new Set()
   for (const [index, zone] of zones.entries()) {
     if (!object(zone) || !name(zone.name) || !(name(zone.id) || Number.isFinite(zone.id)) ||
-        zoneIds.has(String(zone.id)) || !optionalFlags(zone, ['enabled', 'isBedroom', 'logging']) ||
+        zoneIds.has(String(zone.id)) || !optionalFlags(zone, ['enabled', 'isBedroom', 'logging', 'allowCloseAfterTwoHours']) ||
         !Array.isArray(zone.blinds) || !optionalInteger(zone.bedroomDistance,0,1000) ||
         !optionalInteger(zone.shadeDelayMinutes,0,1440)) {
       throw new Error('Invalid zone #' + (index + 1))
+    }
+    if (!validContactSensors(zone.contactSensors) ||
+        (zone.presenceSensor !== undefined && !presenceDomains.some(domain => entity(zone.presenceSensor,domain))) ||
+        (zone.indoorTemperature !== undefined && !entity(zone.indoorTemperature,'sensor')) ||
+        !optionalTemperature(zone.winterOutdoorMax) || !optionalTemperature(zone.winterIndoorTarget) ||
+        [zone.whenPresent,zone.whenAbsent].some(action => action !== undefined && !roomActions.has(action))) {
+      throw new Error('Invalid room or contact settings: ' + zone.name)
     }
     zoneIds.add(String(zone.id))
     const sun = zone.sunConfig
@@ -74,7 +87,7 @@ export function validateConfig(config) {
     for (const blind of zone.blinds) {
       if (!object(blind) || !name(blind.name) || !entity(blind.entityId, 'cover') || used.has(blind.entityId) ||
           !optionalFlags(blind, ['positionInversed', 'hasDayNightStripes']) ||
-          !optionalInteger(blind.travelSeconds,1,3600) ||
+          !validContactSensors(blind.contactSensors) || !optionalInteger(blind.travelSeconds,1,3600) ||
           (blind.appearance !== undefined && !appearances.includes(blind.appearance)) ||
           (blind.movement !== undefined && !movements.includes(blind.movement))) {
         throw new Error('Invalid or duplicate blind in zone: ' + zone.name)

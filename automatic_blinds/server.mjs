@@ -14,7 +14,7 @@ const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
   ['config-editor.js', ['config-editor.js','text/javascript']],
-  ...['solar-grid.js','solar-map.js','sun-paths.js','sun-marker.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js','photo-converter.js','photo-projection.js'].map(file => [file,[file,'text/javascript']]),
+  ...['solar-grid.js','solar-map.js','sun-paths.js','sun-marker.js','conditions-view.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js','photo-converter.js','photo-projection.js'].map(file => [file,[file,'text/javascript']]),
   ['translations.js', ['translations.js','text/javascript']],
   ['style.css', ['style.css','text/css']],
 ])
@@ -54,6 +54,7 @@ export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassist
     try {
       if (request.method === 'GET') {
         if (path === 'api/status') return json(response,200,runtime.status({includeConfig:url.searchParams.get('config') !== '0'}))
+        if (path === 'api/conditions') return json(response,200,await runtime.conditions())
         if (path === 'api/config') return json(response,200,runtime.configuration())
         const asset = assets.get(path)
         if (asset) {

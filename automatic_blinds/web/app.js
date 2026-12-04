@@ -1,4 +1,5 @@
 import {presetIcon} from './zone-preset.js'
+import {conditionsView} from './conditions-view.js'
 import {createWidgetSetup} from './widget-setup.js'
 import {createPhotoConverter} from './photo-converter.js'
 import {visualAppearance} from './blind-visual.js'
@@ -31,6 +32,7 @@ function panelLanguage() {
 
 let language = panelLanguage()
 let tab = 'overview'
+let weatherMonitor, weatherRequest
 const JOURNAL_PAGE_SIZE = 25
 const journals = Object.fromEntries(['runs','history','logs'].map(key =>
   [key,{page:0,query:'',from:'',to:'',status:'all'}]))
@@ -231,9 +233,12 @@ function overview() {
   const livePositions = new Map(data.positions.map(blind => [blind.entityId,blind.position]))
   const byEntity = new Map((summary?.zones ?? []).flatMap(zone => zone.blinds).map(blind => [blind.entityId,blind]))
   const holds = new Map(data.shadingHolds?.map(hold => [hold.zoneId,hold]))
+  const roomConditions = new Map((data.roomConditions ?? []).map(room => [room.zoneId,room]))
   const zones = data.config.zones.map((zone,index) => {
     const shadeHold = holds.get(String(zone.id))
     const decision = summary?.zones[index]
+    const room = roomConditions.get(String(zone.id))
+    const protections = (data.contactProtections ?? []).filter(item => item.zoneId === String(zone.id))
     const rows = zone.blinds.map(blind => {
       const current = livePositions.get(blind.entityId)
       const last = byEntity.get(blind.entityId)
@@ -261,6 +266,11 @@ function overview() {
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
       ${!zone.blinds.length ? pill('zoneNoBlinds') : zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
+      ${room ? `<p class="muted">${zone.presenceSensor ? escape(t(room.presence === 'on' ? 'roomOccupied' : room.presence === 'off' ? 'roomEmpty' : 'presenceUnknown')) : escape(t('indoorTemperature'))}
+        ${room.temperature === undefined ? '' : ' · ' + escape(new Intl.NumberFormat(language,{maximumFractionDigits:1}).format(room.temperature)) + ' °C'}
+        ${room.reason && room.reason !== 'presenceUnknown' ? ' · ' + escape(t(room.reason)) : ''}</p>` : ''}
+      ${protections.length ? `<ul class="notice">${protections.map(item => `<li>${escape(zone.blinds.find(blind => blind.entityId === item.entityId)?.name ?? item.entityId)}
+        · ${escape(item.id)} · ${escape(t(item.reason))}${item.until ? ' · ' + escape(date(item.until)) : ''}</li>`).join('')}</ul>` : ''}
       ${zonePreview(zone,`data-action="view-map" data-zone="${index}"`)}
       ${zone.blinds.length && decision?.reason ? `<p class="muted">${escape(t(decision.reason))}</p>` : ''}
       ${shadeHold ? `<p class="muted">${icon('clock')}${shadeHold.until ?
@@ -405,15 +415,18 @@ function render() {
   const dropZone = view.querySelector('#backup-drop')
   const focused = view.contains(document.activeElement) ? document.activeElement : null
   const checksOpen = view.querySelector('#checks')?.open
+  const conditionsHistoryOpen = view.querySelector('#conditions-history')?.open
   const scroll = [...view.querySelectorAll('.table-wrap')].map(table => [table.scrollLeft,table.scrollTop])
   view.innerHTML = (data.storageError ? `<p class="notice">${escape(data.storageError)}</p>` : '') +
-    {overview,history,logs,configuration,widgets:() => '',photos:() => ''}[tab]()
+    {overview,history,logs,configuration,widgets:() => '',photos:() => '',
+      conditions:() => conditionsView(weatherMonitor,{t,escape,language,timeZone:data.timeZone})}[tab]()
   const replacement = view.querySelector('#backup-drop')
   if (dropZone && replacement && dropZone.dataset.disabled === replacement.dataset.disabled &&
       dropZone.querySelector('#backup-drop-label').textContent === replacement.querySelector('#backup-drop-label').textContent) {
     replacement.replaceWith(dropZone)
   }
   if (checksOpen && view.querySelector('#checks')) view.querySelector('#checks').open = true
+  if (conditionsHistoryOpen && view.querySelector('#conditions-history')) view.querySelector('#conditions-history').open = true
   if (focused?.dataset.action) {
     const locator = `[data-action="${focused.dataset.action}"]` +
       (focused.dataset.zone === undefined ? '' : `[data-zone="${focused.dataset.zone}"]`) +
@@ -456,6 +469,24 @@ function message(text,error = false) {
   feedback.classList.toggle('notice',error)
 }
 
+async function refreshConditions() {
+  if (weatherRequest) return weatherRequest
+  weatherRequest = (async () => {
+    let next
+    try {
+      const response = await fetch('./api/conditions',{cache:'no-store'})
+      if (!response.ok) throw new Error('HTTP ' + response.status)
+      next = await response.json()
+    } catch {
+      next = {error:true}
+    }
+    if (JSON.stringify(weatherMonitor) === JSON.stringify(next)) return
+    weatherMonitor = next
+    if (tab === 'conditions' && !mapDialog.open) render()
+  })().finally(() => {weatherRequest = undefined})
+  return weatherRequest
+}
+
 async function refresh() {
   const id = ++requestId
   const response = await fetch('./api/status?config=0',{cache:'no-store'})
@@ -489,7 +520,7 @@ async function mutate(path, payload, success, method = 'POST') {
       method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     })
     const result = await response.json()
-    if (!response.ok) throw new Error(result.error ?? 'HTTP ' + response.status)
+    if (!response.ok) throw new Error(result.error ? t(result.error) : 'HTTP ' + response.status)
     const notice = typeof success === 'function' ? success(result) : {text:t(success)}
     try {
       await refresh()
@@ -514,6 +545,7 @@ document.querySelector('#tabs').addEventListener('click',event => {
   if (!next) return
   tab = next
   render()
+  if (tab === 'conditions') void refreshConditions()
 })
 languageSelect.addEventListener('change',() => {
   preference = languageSelect.value
@@ -573,8 +605,9 @@ view.addEventListener('click',event => {
       void mutate('resume-night-blind',{zoneId:String(zone.id),entityId:control.dataset.entity},'nightBlindResumed')
       return
     }
-    void mutate('zone-movement',{zoneId:String(zone.id),action:action.slice(5)},({accepted,total}) => ({
-      text:t('zoneMovementResult').replace('{accepted}',accepted).replace('{total}',total),
+    void mutate('zone-movement',{zoneId:String(zone.id),action:action.slice(5)},({accepted,total,blocked}) => ({
+      text:t('zoneMovementResult').replace('{accepted}',accepted).replace('{total}',total) +
+        (blocked ? ' · ' + t('contactBlocked') : ''),
       warning:accepted !== total,
     }))
   } else if (action === 'view-map') {
@@ -662,6 +695,7 @@ async function poll() {
       }
       await refresh()
       if (tab === 'widgets') await widgets.refresh()
+      if (tab === 'conditions') await refreshConditions()
     }
   } catch (error) {
     message(error.message,true)
