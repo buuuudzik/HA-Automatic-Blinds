@@ -20,7 +20,7 @@ function sections(position,movement) {
   return [[X,Y,INNER_W,h]]
 }
 
-function fabric(g,appearance) {
+function fabric(g,appearance,position) {
   const colors = {
     roller:['#efe2c6','#b8a790'], zebra:['#e8dbc4','#aa9679'], venetian:['#e0e8e4','#92a9a2'],
     pleated:['#f0dfc8','#ae9a88'], curtain:['#b38b89','#704f57'], shutter:['#c9d0c3','#687b76'],
@@ -29,7 +29,11 @@ function fabric(g,appearance) {
   const wash = g.createLinearGradient(X,Y,X + INNER_W,Y + INNER_H)
   wash.addColorStop(0,light)
   wash.addColorStop(1,dark)
-  if (appearance !== 'zebra' && appearance !== 'venetian') {
+  if (appearance === 'zebra' && position === 100) {
+    // At full closure the opaque bands overlap the sheer bands.
+    g.fillStyle = '#b7a58d'
+    g.fillRect(X,Y,INNER_W,INNER_H)
+  } else if (appearance !== 'zebra' && appearance !== 'venetian') {
     g.fillStyle = wash
     g.fillRect(X,Y,INNER_W,INNER_H)
   }
@@ -112,7 +116,7 @@ function paint(g,appearance,movement,position,target) {
     g.beginPath()
     for (const [x,y,w,h] of regions) g.rect(x,y,w,h)
     g.clip()
-    fabric(g,appearance)
+    fabric(g,appearance,position)
     g.restore()
     boundaries(g,regions,movement,'#3a463d')
   }
