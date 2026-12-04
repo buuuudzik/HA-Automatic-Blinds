@@ -1,3 +1,4 @@
+import {MAX_CONFIG_BYTES} from './web/solar-grid.js'
 import {pathToFileURL} from 'node:url'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
@@ -8,6 +9,7 @@ const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
   ['config-editor.js', ['config-editor.js','text/javascript']],
+  ...['solar-grid.js','solar-map.js','sun-paths.js'].map(file => [file,[file,'text/javascript']]),
   ['translations.js', ['translations.js','text/javascript']],
   ['style.css', ['style.css','text/css']],
 ])
@@ -23,7 +25,7 @@ async function body(request) {
   let length = 0
   for await (const chunk of request) {
     length += chunk.length
-    if (length > 256 * 1024) throw new Error('Configuration exceeds 256 KB.')
+    if (length > MAX_CONFIG_BYTES) throw new Error('Configuration exceeds 12 MB.')
     chunks.push(chunk)
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -32,10 +34,12 @@ async function body(request) {
 export function createApp(runtime, {ingress = '172.30.32.2'} = {}) {
   return createServer(async (request,response) => {
     if (request.socket.remoteAddress !== ingress) return json(response,403,{error:'Access denied.'})
-    const path = new URL(request.url,'http://localhost').pathname.replace(/^\//,'')
+    const url = new URL(request.url,'http://localhost')
+    const path = url.pathname.replace(/^\//,'')
     try {
       if (request.method === 'GET') {
-        if (path === 'api/status') return json(response,200,runtime.status())
+        if (path === 'api/status') return json(response,200,runtime.status({includeConfig:url.searchParams.get('config') !== '0'}))
+        if (path === 'api/config') return json(response,200,runtime.configuration())
         const asset = assets.get(path)
         if (asset) {
           const content = await readFile(new URL('web/' + asset[0],import.meta.url))
@@ -43,7 +47,7 @@ export function createApp(runtime, {ingress = '172.30.32.2'} = {}) {
             'Content-Type':asset[1] + '; charset=utf-8',
             'Cache-Control':'no-cache',
             'X-Content-Type-Options':'nosniff',
-            'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'",
+            'Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'",
           })
           return response.end(content)
         }

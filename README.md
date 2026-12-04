@@ -37,6 +37,16 @@ Use **Configuration** to create or edit the automation settings, Home Assistant 
 
 Download your configuration from the panel to back it up. Importing any configuration pauses control. Keep household-specific configuration in a separate local directory.
 
+## Solar maps
+
+Open **Configuration → Zones → Solar map**. Upload a 2:1 equirectangular panorama or choose **Circular crop / fisheye** and adjust the center and zoom. To align the image with Home Assistant azimuth, select a geographical direction and mark where it appears in the photo. The map shows north at the top, the horizon on the outer edge and the zenith at the center.
+
+Paint the cells where sunlight reaches the window. The grid has 18 elevation bands of 5° and 96 azimuth segments of 3.75°. Level 0 means blocked or unmarked. Levels 1–3 let you annotate each window, and the combined grid takes the highest level per cell. Add up to 12 windows with individual photos and masks for each zone.
+
+Enable **Use map for solar control** to use the combined mask instead of the zone’s angle ranges. A nonzero cell permits shading when the existing weather, temperature and schedule rules allow it. Levels 1–3 use the same blind target. Select **Apply to draft**, then **Save configuration**. The saved map is available from the zone in **Overview**.
+
+The map plots today’s path and the paths on the dates with the lowest and highest annual solar noon elevation. The calculated paths use Home Assistant’s location and time zone. The current sun marker uses the configured sun entity. The app stores compressed photos locally and includes them in downloaded JSON backups. The backup size limit is 12 MB.
+
 ## Diagnostics
 
 **Overview** shows Home Assistant inputs, the latest evaluation and each blind’s live position, target and reason. **Control history** records previews and requests with service results. *Accepted by Home Assistant* confirms the service call succeeded. Use the live position to verify physical movement. **Logs** shows connection events, imports, service errors and optional detailed decisions. Service and connection logs also appear in Supervisor.

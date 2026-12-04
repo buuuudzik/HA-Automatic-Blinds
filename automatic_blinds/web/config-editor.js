@@ -11,9 +11,9 @@ const solarDefaults = {
 const blankBlind = () => ({name:'', entityId:''})
 const blankZone = () => ({name:'', enabled:true, blinds:[blankBlind()]})
 const blankConfig = () => ({settings:{}, entities:{sunStatus:'sun.sun'}, zones:[blankZone()]})
-const same = (left,right) => JSON.stringify(left) === JSON.stringify(right)
+const same = (left,right) => left === right || JSON.stringify(left) === JSON.stringify(right)
 
-export function createConfigEditor(root,{t,escape,icon,save}) {
+export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
   let saved
   let draft
   let dirty = false
@@ -69,7 +69,8 @@ export function createConfigEditor(root,{t,escape,icon,save}) {
     const path = 'zones.' + index
     return `<section class="editor-zone">
       <div class="zone-head"><h3>${icon('overview')}${escape(t('zone'))} ${index + 1}</h3>
-        ${draft.zones.length > 1 ? action('remove','removeZone','trash',path) : ''}</div>
+        <div class="actions">${action('map','zoneMap','compass',path)}
+        ${draft.zones.length > 1 ? action('remove','removeZone','trash',path) : ''}</div></div>
       <div class="editor-grid">
         ${field(path + '.name','zoneName',zone.name,'required')}
         ${check(path + '.enabled','enabled',zone.enabled !== false)}
@@ -81,6 +82,7 @@ export function createConfigEditor(root,{t,escape,icon,save}) {
           </select>
         </label>
       </div>
+      ${zone.solarMap?.windows.length ? `<p class="muted">${escape(t(zone.solarMap.enabled ? 'mapUsed' : 'mapPreviewOnly'))} · ${zone.solarMap.windows.length} ${escape(t('mapWindowsCount'))}</p>` : ''}
       <div class="editor-solar">
         ${check(path + '.sunConfig','solarSettings',Boolean(zone.sunConfig))}
         ${zone.sunConfig ? `<div class="editor-grid">${Object.keys(solarDefaults).map(key =>
@@ -153,6 +155,15 @@ export function createConfigEditor(root,{t,escape,icon,save}) {
       const [items,index] = locate(item)
       items.splice(Number(index),1)
       focus = item.includes('.blinds.') ? `[data-edit="addBlind"][data-item="${item.split('.blinds.')[0]}"]` : '[data-edit="addZone"]'
+    } else if (edit === 'map') {
+      const [zones,index] = locate(item)
+      const zone = zones[index]
+      openMap(zone.name || t('zone'),zone.solarMap,map => {
+        zone.solarMap = map
+        dirty = true
+        render(`[data-edit="map"][data-item="${item}"]`)
+      })
+      return
     } else if (edit === 'reset') {
       draft = structuredClone(saved ?? blankConfig())
       dirty = false

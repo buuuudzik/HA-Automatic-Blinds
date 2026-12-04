@@ -1,3 +1,5 @@
+import {CELLS, MAX_IMAGE_LENGTH} from './web/solar-grid.js'
+
 const entityDomains = {
   enabledStatus: 'input_boolean', sunStatus: 'sun', temperature: 'sensor',
   dayNightScene: 'input_boolean', daySceneHour: 'input_datetime',
@@ -10,6 +12,18 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const name = value => typeof value === 'string' && value.trim().length > 0
 const entity = (value, domain) => typeof value === 'string' && new RegExp('^' + domain + '\\.[a-z0-9_]+$').test(value)
 const optionalFlags = (value, keys) => keys.every(key => value[key] === undefined || typeof value[key] === 'boolean')
+
+const maskPattern = new RegExp('^[0-3]{' + CELLS + '}$')
+const within = (value,min,max) => Number.isFinite(value) && value >= min && value <= max
+
+function validWindow(window) {
+  return object(window) && name(window.name) && typeof window.mask === 'string' && window.mask.length === CELLS && maskPattern.test(window.mask) &&
+    within(window.rotation,0,360) && object(window.crop) &&
+    within(window.crop.x,0,1) && within(window.crop.y,0,1) && within(window.crop.zoom,1,6) &&
+    ['circle','panorama'].includes(window.projection) &&
+    (window.image === undefined || (typeof window.image === 'string' && window.image.length <= MAX_IMAGE_LENGTH &&
+      /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(window.image)))
+}
 
 export function validateConfig(config) {
   if (!object(config) || !object(config.entities) || !object(config.settings) || !Array.isArray(config.zones) || !config.zones.length) {
@@ -38,6 +52,12 @@ export function validateConfig(config) {
     if (sun !== undefined && (!object(sun) || !angles.every(key => Number.isFinite(sun[key])) ||
         sun.azimuthMinOffset > sun.azimuthMaxOffset || sun.elevationMin > sun.elevationMax)) {
       throw new Error('Invalid solar range: ' + zone.name)
+    }
+    const map = zone.solarMap
+    if (map !== undefined && (!object(map) || typeof map.enabled !== 'boolean' || !Array.isArray(map.windows) ||
+        map.windows.length > 12 || !map.windows.every(validWindow) ||
+        (map.enabled && !map.windows.some(window => /[1-3]/.test(window.mask))))) {
+      throw new Error('Invalid solar map or empty active mask in zone: ' + zone.name)
     }
     for (const blind of zone.blinds) {
       if (!object(blind) || !name(blind.name) || !entity(blind.entityId, 'cover') || used.has(blind.entityId) ||

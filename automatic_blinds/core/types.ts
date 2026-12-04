@@ -22,6 +22,7 @@ export type BlindsZone = {
   isBedroom?: boolean; // w dzień rolety nie otwierają się automatycznie
   logging?: boolean;
   sunConfig?: SunConfig;
+  solarMap?: { enabled: boolean; windows: { mask: string }[] };
   blinds: BlindConfig[];
 };
 

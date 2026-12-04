@@ -1,3 +1,5 @@
+import {createSolarMap} from './solar-map.js'
+import {MAX_CONFIG_BYTES} from './solar-grid.js'
 import {createConfigEditor} from './config-editor.js'
 import {resolveLanguage, translations} from './translations.js'
 
@@ -46,8 +48,17 @@ const heading = (key, symbol = key) => `<h2>${icon(symbol)}${escape(t(key))}</h2
 const card = (key,value,symbol = key) => `<article class="metric"><span>${icon(symbol)}${escape(t(key))}</span><strong>${escape(value)}</strong></article>`
 const empty = key => `<p class="muted">${escape(t(key))}</p>`
 const editorRoot = document.querySelector('#config-editor')
+const mapDialog = document.querySelector('#solar-map')
+const mapEditor = createSolarMap(mapDialog,{t,escape,icon})
+const mapEnvironment = () => ({
+  location:data.location, timeZone:data.timeZone,
+  sun:data.inputs[data.config?.entities.sunStatus]?.attributes,
+})
 const editor = createConfigEditor(editorRoot,{
   t,escape,icon,
+  openMap(name,map,onApply) {
+    mapEditor.open({name,map,onApply,environment:mapEnvironment()})
+  },
   async save(config) {
     const saved = await mutate('config',config,'configurationSaved')
     if (saved) {
@@ -101,7 +112,8 @@ function overview() {
         ${last ? `<p class="muted">${escape(last.reason)}</p>` : ''}</article>`
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
-      ${zone.enabled === false ? pill('disabled') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
+      <div class="zone-tools">${zone.solarMap?.windows.length ? button('view-map','zoneMap','compass',`data-zone="${index}"`) : ''}
+      ${zone.enabled === false ? pill('disabled') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div></div>
       ${decision?.reason ? `<p class="muted">${escape(decision.reason)}</p>` : ''}
       ${decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
       <div class="blinds">${rows}</div></section>`
@@ -191,15 +203,24 @@ function message(text,error = false) {
 
 async function refresh() {
   const id = ++requestId
-  const response = await fetch('./api/status',{cache:'no-store'})
+  const response = await fetch('./api/status?config=0',{cache:'no-store'})
   if (!response.ok) throw new Error('HTTP ' + response.status)
   const next = await response.json()
   if (id !== requestId) return
-  if (JSON.stringify(data) === JSON.stringify(next)) return
+  if (next.configRevision && data?.configRevision !== next.configRevision) {
+    const response = await fetch('./api/config',{cache:'no-store'})
+    if (!response.ok) throw new Error('HTTP ' + response.status)
+    const snapshot = await response.json()
+    if (id !== requestId || snapshot.configRevision !== next.configRevision) return
+    next.config = snapshot.config
+  } else {
+    next.config = next.configRevision ? data.config : null
+  }
   const file = view.querySelector('#config-file')
   if (file?.files?.length) return
   data = next
-  render()
+  if (mapDialog.open) mapEditor.update(mapEnvironment())
+  else render()
 }
 
 async function mutate(path, payload, success) {
@@ -247,6 +268,9 @@ view.addEventListener('click',event => {
   const action = event.target.closest('button')?.dataset.action
   if (action === 'arm' && (data.armed || confirm(t('enableConfirm')))) {
     void mutate('control',{armed:!data.armed},'saved')
+  } else if (action === 'view-map') {
+    const zone = data.config.zones[Number(event.target.closest('button').dataset.zone)]
+    mapEditor.open({name:zone.name,map:zone.solarMap,environment:mapEnvironment()})
   } else if (action === 'import') {
     view.querySelector('#config-file').click()
   } else if (action === 'download') {
@@ -262,7 +286,7 @@ async function importFiles(files) {
   if (busy || readingFile || !files.length) return
   if (files.length !== 1) return message(t('oneFile'),true)
   const [file] = files
-  if (file.size > 256 * 1024) return message(t('largeFile'),true)
+  if (file.size > MAX_CONFIG_BYTES) return message(t('largeFile'),true)
   readingFile = true
   render()
   try {
@@ -313,7 +337,7 @@ async function poll() {
   try {
     if (!busy && !readingFile && !view.querySelector('.dragging') && !document.hidden) {
       const detected = panelLanguage()
-      if (language !== detected) {
+      if (language !== detected && !mapDialog.open) {
         language = detected
         render()
       }
@@ -325,4 +349,5 @@ async function poll() {
     setTimeout(poll,5000)
   }
 }
+mapDialog.addEventListener('close',render)
 void poll()

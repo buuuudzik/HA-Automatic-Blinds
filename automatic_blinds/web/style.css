@@ -118,3 +118,32 @@ td:first-child { white-space: nowrap; }
 .editor-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; }
 .editor-footer .actions { margin: 0; }
 .editor-footer button[type="submit"]:not(:disabled) { background: var(--tint); color: var(--accent); }
+
+.zone-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.editor-zone .zone-head .actions, .solar-tools .actions { margin: 0; }
+#solar-map {
+  width: min(1050px,calc(100% - 1rem)); max-height: calc(100dvh - 1rem);
+  border: 1px solid var(--line); border-radius: 14px; padding: 1rem;
+  background: var(--surface); color: var(--ink);
+}
+#solar-map::backdrop { background: #101915b0; }
+.solar-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(220px,285px); gap: 1rem; align-items: start; }
+.solar-figure { min-width: 0; position: sticky; top: 0; }
+.solar-figure canvas { display: block; width: 100%; max-width: 660px; aspect-ratio: 1; cursor: crosshair; touch-action: none; }
+.solar-legend { display: flex; flex-wrap: wrap; gap: .4rem .8rem; font-size: .85rem; }
+.solar-legend span::before { content: ''; display: inline-block; vertical-align: middle; width: 1.15rem; border-top: 3px dashed var(--path); margin-inline-end: .3rem; }
+.solar-legend [data-path-key="minPath"] { --path: #52a6d7; }
+.solar-legend [data-path-key="maxPath"] { --path: #c758d9; }
+.solar-legend [data-path-key="todayPath"] { --path: #58a95d; }
+.solar-legend [data-path-key="todayPath"]::before { border-top-style: solid; }
+.solar-legend small, .solar-cell-status { color: var(--muted); }
+.solar-cell-status { display: block; min-height: 1.5em; margin-top: .5rem; font-variant-numeric: tabular-nums; }
+.solar-tools, .solar-tools fieldset { display: grid; gap: .55rem; min-width: 0; }
+.solar-tools fieldset { padding: .6rem; margin: 0; border: 1px solid var(--line); border-radius: 9px; }
+.solar-tools fieldset:disabled { display: none; }
+.solar-tools input[type="range"] { padding-inline: 0; accent-color: var(--accent); }
+@media (max-width: 680px) {
+  .solar-layout { display: flex; flex-direction: column-reverse; gap: .65rem; }
+  .solar-figure { position: static; width: 100%; }
+  .solar-tools { width: 100%; max-height: 34dvh; overflow-y: auto; padding: .25rem; }
+}

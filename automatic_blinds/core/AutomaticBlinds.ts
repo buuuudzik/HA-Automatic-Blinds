@@ -1,3 +1,4 @@
+import { solarCell, windowLevel } from "../web/solar-grid.js";
 import type {
   BlindCommand,
   BlindConfig,
@@ -546,7 +547,8 @@ export class AutomaticBlinds {
   private shadeDecision(zone: BlindsZone): { shade: boolean; reason: string } {
     const sun = zone.sunConfig;
     const { entities, settings } = this.config;
-    if (!sun) return { shade: false, reason: "no solar settings" };
+    const map = zone.solarMap?.enabled ? zone.solarMap : undefined;
+    if (!sun && !map) return { shade: false, reason: "no solar settings" };
 
     const azimuth = this.getSunValue("azimuth");
     const elevation = this.getSunValue("elevation");
@@ -554,18 +556,25 @@ export class AutomaticBlinds {
       return { shade: false, reason: "sun position unavailable" };
     }
 
-    const diff = angleDiff(azimuth, sun.azimuthDirection);
-    if (diff < sun.azimuthMinOffset || diff > sun.azimuthMaxOffset) {
-      return {
-        shade: false,
-        reason: `sun outside window (azimuth ${Math.round(azimuth)}°)`,
-      };
-    }
-    if (elevation < sun.elevationMin || elevation > sun.elevationMax) {
-      return {
-        shade: false,
-        reason: `sun outside elevation range (${Math.round(elevation)}°)`,
-      };
+    let level = 0;
+    if (map) {
+      const cell = solarCell(azimuth, elevation);
+      level = windowLevel(map.windows, cell);
+      if (!level) return { shade: false, reason: "sun outside the combined window map" };
+    } else if (sun) {
+      const diff = angleDiff(azimuth, sun.azimuthDirection);
+      if (diff < sun.azimuthMinOffset || diff > sun.azimuthMaxOffset) {
+        return {
+          shade: false,
+          reason: `sun outside window (azimuth ${Math.round(azimuth)}°)`,
+        };
+      }
+      if (elevation < sun.elevationMin || elevation > sun.elevationMax) {
+        return {
+          shade: false,
+          reason: `sun outside elevation range (${Math.round(elevation)}°)`,
+        };
+      }
     }
 
     if (settings.minTemp !== undefined) {
@@ -585,7 +594,7 @@ export class AutomaticBlinds {
     if (entities.weather && this.inputs.getEntityStateValue(entities.weather) === "rainy") {
       return { shade: false, reason: "rain detected" };
     }
-    return { shade: true, reason: "sun in window → shading" };
+    return { shade: true, reason: map ? `sun in combined window map (level ${level}) → shading` : "sun in window → shading" };
   }
 
   private positionCommand(

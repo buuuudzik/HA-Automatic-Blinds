@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 import {AutomaticBlinds, SUMMARY_KEY, isSceneCommand, fromDevicePosition} from './core.mjs'
@@ -15,6 +16,9 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     if (error.code !== 'ENOENT') throw error
   }
   let config = data.config && validateConfig(data.config)
+  const revision = value => value ? createHash('sha256').update(JSON.stringify(value)).digest('hex') : null
+  let configRevision = revision(data.config)
+  let location = null
   let states = new Map()
   let connected = false
   let timeZone = 'UTC'
@@ -116,7 +120,9 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   }
 
   const disconnect = ha.connect({
-    snapshot(snapshot, zone) {
+    snapshot(snapshot, zone, haConfig) {
+      const {latitude,longitude} = haConfig ?? {}
+      location = Number.isFinite(latitude) && Number.isFinite(longitude) ? {latitude,longitude} : null
       clock = new Intl.DateTimeFormat('en-GB', {timeZone:zone, hour:'2-digit', minute:'2-digit', hourCycle:'h23'})
       timeZone = clock.resolvedOptions().timeZone
       states = new Map(snapshot.map(state => [state.entity_id,state]))
@@ -164,7 +170,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   schedule()
 
   return {
-    status() {
+    configuration() { return {config:data.config, configRevision} },
+    status({includeConfig = true} = {}) {
       const inputs = config ? Object.fromEntries(Object.keys(config.entitiesIndex).map(id => [id, states.get(id) ?? null])) : {}
       const positions = config?.zones.flatMap(zone => zone.blinds.map(blind => {
         const value = states.get(blind.entityId)?.attributes?.current_position
@@ -172,7 +179,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       })) ?? []
       return {
         connected, connectionError, storageError, timeZone, armed:data.armed,
-        config:exportConfig(config), inputs, positions, summary:data.summary,
+        ...(includeConfig ? {config:data.config} : {}), configRevision, location, inputs, positions, summary:data.summary,
         runs:data.runs.slice(0,200), history:data.history, logs:data.logs,
         nextEvaluation:new Date((Math.floor(now() / 60000) + 1) * 60000).toISOString(),
       }
@@ -182,6 +189,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       return enqueue(() => {
         config = next
         data.config = exportConfig(next)
+        configRevision = revision(data.config)
         data.armed = false
         data.commands = {}
         data.summary = null
