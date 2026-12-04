@@ -2,6 +2,7 @@ FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
+COPY scene-movement.mjs ./
 COPY core ./core
 COPY cards ./cards
 COPY web/translations.js web/blind-visual.js web/zone-preset.js ./web/
