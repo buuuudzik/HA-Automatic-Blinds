@@ -1,5 +1,6 @@
 import {presetIcon} from './zone-preset.js'
 import {createWidgetSetup} from './widget-setup.js'
+import {createPhotoConverter} from './photo-converter.js'
 import {visualAppearance} from './blind-visual.js'
 import {createSolarMap, drawZonePreview, solarRangeLabel} from './solar-map.js'
 import {MAX_CONFIG_BYTES} from './solar-grid.js'
@@ -58,6 +59,18 @@ const mapEnvironment = () => {
   const {azimuth,elevation} = data.inputs[data.config?.entities.sunStatus]?.attributes ?? {}
   return {location:data.location,timeZone:data.timeZone,sun:{azimuth,elevation}}
 }
+const converter = createPhotoConverter(document.querySelector('#photo-converter'),{
+  t,escape,icon,
+  applyPhoto(zoneId,windowIndex,image) {
+    if (!data?.config || busy || readingFile) return false
+    editor.update(data.config,language,false,mapEnvironment())
+    if (!editor.applyPreparedPhoto(zoneId,windowIndex,image)) return false
+    tab = 'configuration'
+    render()
+    message(t('photoApplied'))
+    return true
+  },
+})
 function zonePreview(zone,attributes) {
   return `<button class="zone-preview" type="button" ${attributes}>
     <canvas class="solar-minimap" width="216" height="216" aria-hidden="true"></canvas>
@@ -296,6 +309,8 @@ function render() {
   if (!data) return
   if (tab === 'widgets') widgets.show(language)
   else widgets.hide()
+  if (tab === 'photos') converter.show(language,data.config?.zones ?? [])
+  else converter.hide()
   editorRoot.hidden = tab !== 'configuration'
   if (!editorRoot.hidden) editor.update(data.config,language,busy || readingFile,mapEnvironment())
   const dropZone = view.querySelector('#backup-drop')
@@ -303,7 +318,7 @@ function render() {
   const checksOpen = view.querySelector('#checks')?.open
   const scroll = [...view.querySelectorAll('.table-wrap')].map(table => [table.scrollLeft,table.scrollTop])
   view.innerHTML = (data.storageError ? `<p class="notice">${escape(data.storageError)}</p>` : '') +
-    {overview,history,logs,configuration,widgets:() => ''}[tab]()
+    {overview,history,logs,configuration,widgets:() => '',photos:() => ''}[tab]()
   const replacement = view.querySelector('#backup-drop')
   if (dropZone && replacement && dropZone.dataset.disabled === replacement.dataset.disabled &&
       dropZone.querySelector('#backup-drop-label').textContent === replacement.querySelector('#backup-drop-label').textContent) {

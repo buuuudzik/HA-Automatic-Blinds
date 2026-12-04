@@ -207,3 +207,26 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 .preset-icon-field { display: flex; align-items: end; gap: .5rem; }
 .preset-icon-field .editor-field { flex: 1; }
 .preset-icon-field > span { display: grid; place-items: center; min-height: 2.4rem; width: 2rem; color: var(--accent); }
+
+.photo-panel { display: grid; gap: .85rem; }
+.photo-panel > .photo-drop { margin-top: 0; }
+.photo-canvases, .photo-controls { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit,minmax(min(320px,100%),1fr)); }
+.photo-view, .photo-controls > section, .photo-calibration { border: 1px solid var(--line); border-radius: 10px; padding: .65rem; min-width: 0; }
+.photo-view { display: grid; align-content: start; gap: .5rem; }
+.photo-controls h3, .photo-calibration summary { margin-bottom: .45rem; }
+.photo-canvas-wrap { display: grid; place-items: center; border-radius: 8px; overflow: hidden; background: #192728; }
+.photo-canvas-wrap canvas { display: block; width: min(100%,520px); height: auto; }
+#photo-source { cursor: crosshair; }
+.photo-picks { display: flex; flex-wrap: wrap; gap: .3rem; }
+.photo-picks button { min-height: 2rem; padding: .3rem .5rem; font-size: .83rem; }
+.photo-picks button[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
+.photo-controls > section > .editor-grid { margin-bottom: .5rem; }
+.photo-slider { display: flex; align-items: center; gap: .35rem; }
+.photo-slider output { min-width: 3.2em; text-align: end; font-variant-numeric: tabular-nums; }
+.photo-slider input { padding: .35rem 0; }
+.photo-calibration textarea {
+  width: 100%; padding: .55rem; margin-top: .2rem; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--ink); background: var(--bg); font: .85rem/1.45 ui-monospace, monospace;
+}
+.photo-calibration p { margin-block: .6rem; }
+.photo-save { margin-top: .65rem; }

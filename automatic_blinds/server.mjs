@@ -14,7 +14,7 @@ const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
   ['config-editor.js', ['config-editor.js','text/javascript']],
-  ...['solar-grid.js','solar-map.js','sun-paths.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js'].map(file => [file,[file,'text/javascript']]),
+  ...['solar-grid.js','solar-map.js','sun-paths.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js','photo-converter.js','photo-projection.js'].map(file => [file,[file,'text/javascript']]),
   ['translations.js', ['translations.js','text/javascript']],
   ['style.css', ['style.css','text/css']],
 ])

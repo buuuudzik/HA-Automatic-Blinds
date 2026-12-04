@@ -48,6 +48,14 @@ Use **Overview** to control automation, the day scene, the night scene and solar
 
 Choose **Service**, **Cleaning** or **Other**, then **4 h**, **8 h** or **1 d** to pause all automatic actions in that scope. The panel shows the time remaining, the end time and elapsed progress. Use **End pause** to lift it early. The countdown and permanent switches survive a restart. Automation resumes on the normal schedule after a pause. The app does not replay scene actions skipped during the pause.
 
+## Prepare 360° photos
+
+Open **360° photos** and drop in a circular fisheye photo or a stitched 2:1 panorama. For fisheye photos, fit the lens circle with the center and edge controls. Choose the lens projection and field of view, then set the camera tilt or mark the zenith or two points on the true horizon. Mark one landmark with a known azimuth. The preview places north at the top, the zenith at the center and the horizon around the rim. Portions of the sky outside the source image appear blank.
+
+Use **Lens corrections and camera profiles** to reuse calibration across photos. The ABM preset loads the original elevation corrections. In the JSON, `elevation` contains pairs of [true elevation in degrees, apparent minus true elevation in degrees]. Intermediate points are interpolated. The optional `radial` array contains four polynomial coefficients applied to the lens angle in radians. Profiles are kept in the current browser.
+
+Download the compass-marked PNG or apply the clean circular background to an existing or new window and save the draft under **Configuration**. The resulting photo already incorporates the calibration, so the solar grid and sun paths keep their normal geographical coordinates. The converter works locally and uses one circular lens image at a time for raw files.
+
 ## Solar maps
 
 Each zone has a clickable minimap in **Overview** and **Configuration**. The shaded angular interval shows the configured azimuth and elevation range without snapping to cells. A dashed outline identifies an inactive angle range when the painted grid controls shading. The minimap in Configuration updates as you edit the angles. Open **Configuration → Zones → Solar map** for the larger view. Upload a 2:1 equirectangular panorama or choose **Circular crop / fisheye** and adjust the center and zoom. To align the image with Home Assistant azimuth, select a geographical direction and mark where it appears in the photo. The map shows north at the top, the horizon on the outer edge and the zenith at the center.

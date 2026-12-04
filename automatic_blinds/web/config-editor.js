@@ -1,3 +1,4 @@
+import {EMPTY_MASK} from './solar-grid.js'
 import {presetIcon, presetIcons} from './zone-preset.js'
 import {appearances, movements, visualAppearance} from './blind-visual.js'
 
@@ -244,6 +245,25 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
   return {
     get dirty() {return dirty},
     reset,
+    applyPreparedPhoto(zoneId,windowIndex,image) {
+      if (!draft || locked) return false
+      const zone = draft.zones.find(zone => zone.id !== undefined && String(zone.id) === zoneId)
+      if (!zone) return false
+      const map = zone.solarMap ?? {enabled:false,windows:[]}
+      const background = { image, projection:'circle', rotation:0, crop:{x:.5,y:.5,zoom:1} }
+      if (windowIndex === -1) {
+        if (map.windows.length >= 12) return false
+        map.windows.push({name:t('mapWindow') + ' ' + (map.windows.length + 1),mask:EMPTY_MASK,...background})
+      } else {
+        const window = map.windows[windowIndex]
+        if (!window) return false
+        Object.assign(window,background)
+      }
+      zone.solarMap = map
+      dirty = true
+      render()
+      return true
+    },
     update(config,language,busy,nextEnvironment) {
       environment = nextEnvironment
       const nextKey = JSON.stringify(nextEnvironment)
