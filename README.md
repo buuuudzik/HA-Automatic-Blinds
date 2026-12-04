@@ -50,7 +50,7 @@ Choose **Service**, **Cleaning** or **Other**, then **4 h**, **8 h** or **1 d** 
 
 ## Prepare 360° photos
 
-Open **360° photos** and drop in a circular fisheye photo or a stitched 2:1 panorama. For fisheye photos, fit the lens circle with the center and edge controls. Choose the lens projection and field of view, then set the camera tilt or mark the zenith or two points on the true horizon. Mark one landmark with a known azimuth. The preview places north at the top, the zenith at the center and the horizon around the rim. Portions of the sky outside the source image appear blank.
+Open **360° photos** and drop in a circular fisheye photo or a stitched 2:1 panorama. For fisheye photos, choose **Crop lens circle** to clean up an off-center capture. Drag the circle or use the center and radius sliders, then choose **Apply crop**. Calibration and export use the centered crop. You can reopen the crop editor to adjust it against the original photo or choose **Restore original photo**. Choose the lens projection and field of view, then set the camera tilt or mark the zenith or two points on the true horizon. Mark one landmark with a known azimuth. The preview places north at the top, the zenith at the center and the horizon around the rim. Portions of the sky outside the source image appear blank.
 
 Switch to **Look around · 360°** to view the photo from inside the hemisphere. Drag, use the onscreen arrows, or focus the preview and use the keyboard arrows. Scroll to zoom. Choose **Mark N in the view** and click a known northern landmark, or center it and choose **Set center as N**. The round view and PNG export follow this orientation. The viewer leaves parts outside the source camera’s field of view blank.
 

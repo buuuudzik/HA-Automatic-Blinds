@@ -76,6 +76,7 @@ function paintGuides(ctx,grid) {
 }
 
 export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
+  let original, crop, appliedCrop, cropDrag
   let source, filename = '', request = 0, pending, clean, coverage = 0
   let settings = {...defaults}, storedCalibration = emptyCalibration, issue = '', pick = 'reference'
   let profiles = loadProfiles(), chosen = '', profileName = ''
@@ -111,7 +112,26 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         ${button('choose','photoChoose','upload')} <span>${escape(filename || t('photoDrop'))}</span>
         <input id="photo-file" type="file" accept="image/*" hidden>
       </div>
-      <div class="photo-canvases" ${source ? '' : 'hidden'}>
+      ${source && Math.min(original.width,original.height) >= 16 && settings.format === 'fisheye' ? `
+        <div class="photo-picks">
+          ${!crop ? button('crop-open','photoCropOpen','overview') : ''}
+          ${appliedCrop && !crop ? button('crop-undo','photoCropUndo','history') : ''}
+        </div>` : ''}
+      ${crop ? `
+        <section class="photo-view">
+          <h3>${escape(t('photoCropOpen'))}</h3>
+          <p class="muted">${escape(t('photoCropHint'))}</p>
+          <div class="photo-canvas-wrap"><canvas id="photo-crop" width="${SIZE}" height="${SIZE}" aria-label="${escape(t('photoCropOpen'))}"></canvas></div>
+          <div class="editor-grid">
+            ${[['x','photoCropX',original.width],['y','photoCropY',original.height],['radius','photoCropRadius',Math.min(original.width,original.height)/2]]
+              .map(([key,label,max]) => field(label,`<input type="range" min="${key === 'radius' ? 8 : 0}" max="${max}" step="1" data-crop="${key}">`)).join('')}
+          </div>
+          <div class="photo-picks">
+            ${button('crop-apply','photoCropApply','overview')}
+            ${button('crop-cancel','photoCropCancel','history')}
+          </div>
+        </section>` : ''}
+      <div class="photo-canvases" ${source && !crop ? '' : 'hidden'}>
         <article class="photo-view"><h3>${escape(t('photoSource'))}</h3>
           <div class="photo-canvas-wrap"><canvas id="photo-source" width="${SIZE}" height="${SIZE}" aria-label="${escape(t('photoSource'))}"></canvas></div>
           <div class="photo-picks" role="group" aria-label="${escape(t('photoMark'))}">
@@ -163,7 +183,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         </article>
       </div>
       <p class="notice" id="photo-issue" role="status" hidden></p>
-      <div class="photo-controls" ${source ? '' : 'hidden'}>
+      <div class="photo-controls" ${source && !crop ? '' : 'hidden'}>
         <section>
           <h3>${escape(t('photoGeometry'))}</h3>
           <div class="editor-grid">
@@ -213,7 +233,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     </section>`
     if (focus) root.querySelector(`[data-setting="${focus}"]`)?.focus({preventScroll:true})
     refreshStatus()
-    queueDraw()
+    if (crop) drawCrop()
+    else queueDraw()
   }
 
   function refreshStatus() {
@@ -236,13 +257,93 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     notice.textContent = flash ? t(flash) : ''
     root.querySelector('#photo-coverage').textContent = source && clean ?
       t('photoCoverage').replace('{percent}',Math.round(coverage * 100)) : ''
-    root.querySelector('[data-photo="apply"]').disabled = !source || !clean || !settings.reference || !zoneId || Boolean(issue)
-    root.querySelector('[data-photo="export"]').disabled = !source || !clean || !settings.reference || Boolean(issue)
+    root.querySelector('[data-photo="apply"]').disabled = Boolean(crop) || !source || !clean || !settings.reference || !zoneId || Boolean(issue)
+    root.querySelector('[data-photo="export"]').disabled = Boolean(crop) || !source || !clean || !settings.reference || Boolean(issue)
   }
 
-  function sourceBox() {
-    const scale = SIZE / Math.max(source.width,source.height)
-    return {x:(SIZE-source.width*scale)/2,y:(SIZE-source.height*scale)/2,w:source.width*scale,h:source.height*scale}
+  function sourceBox(image = source) {
+    const scale = SIZE / Math.max(image.width,image.height)
+    return {x:(SIZE-image.width*scale)/2,y:(SIZE-image.height*scale)/2,w:image.width*scale,h:image.height*scale,scale}
+  }
+
+  function setCrop(next) {
+    const radius = limit(Math.round(next.radius),8,Math.floor(Math.min(original.width,original.height)/2))
+    crop = {radius,x:limit(Math.round(next.x),radius,original.width-radius),
+      y:limit(Math.round(next.y),radius,original.height-radius)}
+  }
+
+  function drawCrop() {
+    const node = root.querySelector('#photo-crop')
+    if (!node) return
+    const ctx = node.getContext('2d')
+    const box = sourceBox(original)
+    const x = box.x + crop.x * box.scale
+    const y = box.y + crop.y * box.scale
+    const radius = crop.radius * box.scale
+    ctx.clearRect(0,0,SIZE,SIZE)
+    ctx.drawImage(original.canvas,box.x,box.y,box.w,box.h)
+    const circle = new Path2D()
+    circle.arc(x,y,radius,0,2*Math.PI)
+    const shade = new Path2D(circle)
+    shade.rect(0,0,SIZE,SIZE)
+    ctx.fillStyle = '#000a'
+    ctx.fill(shade,'evenodd')
+    ctx.strokeStyle = '#7ce4ff'
+    ctx.lineWidth = 2
+    ctx.stroke(circle)
+    ctx.fillStyle = '#7ce4ff'
+    for (const [hx,hy] of [[x,y],[x-radius,y],[x+radius,y],[x,y-radius],[x,y+radius]]) {
+      ctx.beginPath()
+      ctx.arc(hx,hy,4,0,2*Math.PI)
+      ctx.fill()
+    }
+    for (const input of root.querySelectorAll('[data-crop]')) input.value = crop[input.dataset.crop]
+  }
+
+  function cropPoint(event) {
+    const rect = event.target.getBoundingClientRect()
+    const box = sourceBox(original)
+    return {x:((event.clientX-rect.left)*SIZE/rect.width-box.x)/box.scale,
+      y:((event.clientY-rect.top)*SIZE/rect.height-box.y)/box.scale}
+  }
+
+  function finishCrop(next) {
+    const previous = appliedCrop
+    const oldOrigin = previous ? [previous.x-previous.radius,previous.y-previous.radius] : [0,0]
+    const newOrigin = next ? [next.x-next.radius,next.y-next.radius] : [0,0]
+    const width = next ? next.radius*2 : original.width
+    const height = next ? width : original.height
+    const transfer = point => {
+      if (!point) return
+      const x = (point.x*source.width + oldOrigin[0] - newOrigin[0])/width
+      const y = (point.y*source.height + oldOrigin[1] - newOrigin[1])/height
+      if (!next || Math.hypot(x-.5,y-.5) < .5) return {x,y}
+    }
+    for (const key of ['reference','zenith']) settings[key] = transfer(settings[key])
+    const horizon = settings.horizon?.map(transfer)
+    settings.horizon = horizon?.every(Boolean) ? horizon : undefined
+    if (next) {
+      const cropped = canvas(width)
+      const ctx = cropped.getContext('2d',{willReadFrequently:true})
+      ctx.beginPath()
+      ctx.arc(next.radius,next.radius,next.radius,0,2*Math.PI)
+      ctx.clip()
+      ctx.drawImage(original.canvas,-newOrigin[0],-newOrigin[1])
+      source = ctx.getImageData(0,0,width,width)
+      source.canvas = cropped
+    } else source = original
+    settings.centerX = next ? .5 : previous.x/original.width
+    settings.centerY = next ? .5 : previous.y/original.height
+    settings.diameter = next ? 1 : previous.radius*2/Math.min(original.width,original.height)
+    appliedCrop = next
+    crop = cropDrag = undefined
+    lookReady = false
+    viewerPick = ''
+    solarResult = undefined
+    pick = 'reference'
+    issue = ''
+    render()
+    root.querySelector('[data-photo="crop-open"]')?.focus({preventScroll:true})
   }
 
   function drawSource(projection,frame) {
@@ -366,7 +467,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   }
 
   function draw() {
-    if (!source || root.hidden) return
+    if (!source || root.hidden || crop) return
     clean = undefined
     sky = undefined
     try {
@@ -428,6 +529,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       ctx.drawImage(image,0,0,fitted.width,fitted.height)
       source = ctx.getImageData(0,0,fitted.width,fitted.height)
       source.canvas = fitted
+      original = source
+      crop = appliedCrop = cropDrag = undefined
       filename = file.name
       lookReady = false
       solarResult = undefined
@@ -517,6 +620,11 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
 
   root.addEventListener('input',event => {
     const input = event.target
+    if (input.dataset.crop) {
+      setCrop({...crop,[input.dataset.crop]:Number(input.value)})
+      drawCrop()
+      return
+    }
     if (input.dataset.capture) {
       capture[input.dataset.capture] = input.value
       solarIssue = ''
@@ -550,7 +658,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       windowIndex = input.value
     } else if (input.dataset.setting === 'format') {
       solarResult = undefined
-      settings.format = input.value;render()
+      settings.format = input.value
+      if (appliedCrop && settings.format !== 'fisheye') finishCrop()
+      else render()
     } else if (input.id === 'photo-profile') {
       chosen = input.value
       const profile = profiles.find(item => item.name === chosen)
@@ -559,18 +669,41 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         for (const key of profileFields.filter(key => key !== 'radial' && key !== 'elevation')) settings[key] = profile.settings[key]
         storedCalibration = formatCalibration(profile.settings.elevation,profile.settings.radial)
         profileName = profile.name
+        if (appliedCrop && settings.format !== 'fisheye') return finishCrop()
+        if (appliedCrop) Object.assign(settings,{centerX:.5,centerY:.5,diameter:1})
       }
       render()
     }
   })
 
   root.addEventListener('pointerdown',event => {
+    if (event.target.id === 'photo-crop' && crop && event.button === 0) {
+      const point = cropPoint(event)
+      const distance = Math.hypot(point.x-crop.x,point.y-crop.y)
+      const tolerance = 10 / sourceBox(original).scale
+      const resize = Math.abs(distance-crop.radius) <= tolerance && distance > crop.radius/2
+      if (!resize && distance > crop.radius) setCrop({...crop,...point})
+      cropDrag = {id:event.pointerId,point,initial:crop,resize}
+      event.target.setPointerCapture(event.pointerId)
+      drawCrop()
+      return
+    }
     if (event.target.id !== 'photo-viewer' || event.button !== 0 || !sky) return
     drag = {id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}
     event.target.setPointerCapture(event.pointerId)
   })
 
   root.addEventListener('pointermove',event => {
+    if (cropDrag?.id === event.pointerId) {
+      const {x,y} = cropPoint(event)
+      const {initial,point,resize} = cropDrag
+      const radius = Math.hypot(x-initial.x,y-initial.y)
+      const maxRadius = Math.min(initial.x,initial.y,original.width-initial.x,original.height-initial.y)
+      setCrop(resize ? {...initial,radius:Math.min(radius,maxRadius)} :
+        {...initial,x:initial.x+x-point.x,y:initial.y+y-point.y})
+      drawCrop()
+      return
+    }
     if (!drag || drag.id !== event.pointerId) return
     const dx = event.clientX - drag.x
     const dy = event.clientY - drag.y
@@ -583,6 +716,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   })
 
   function stopDrag(event) {
+    if (cropDrag?.id === event.pointerId) cropDrag = undefined
     if (!drag || drag.id !== event.pointerId) return
     const select = event.type === 'pointerup' && viewerPick && !drag.moved
     drag = undefined
@@ -624,6 +758,21 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const action = event.target.closest('[data-photo]')?.dataset.photo
     if (!action) return
     flash = ''
+    if (action === 'crop-open') {
+      setCrop(appliedCrop ?? {x:settings.centerX*original.width,y:settings.centerY*original.height,
+        radius:settings.diameter*Math.min(original.width,original.height)/2})
+      render()
+      root.querySelector('[data-crop="x"]').focus({preventScroll:true})
+      return
+    }
+    if (action === 'crop-apply') return finishCrop(crop)
+    if (action === 'crop-undo') return finishCrop()
+    if (action === 'crop-cancel') {
+      crop = cropDrag = undefined
+      render()
+      root.querySelector('[data-photo="crop-open"]').focus({preventScroll:true})
+      return
+    }
     if (action === 'choose') return root.querySelector('#photo-file').click()
     if (action === 'output-circle' || action === 'output-viewer') {
       outputMode = action === 'output-viewer' ? 'viewer' : 'circle'
@@ -652,6 +801,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       return
     }
     if (action === 'export' || action === 'apply') {
+      if (crop) return
       draw()
       if (!clean || !settings.reference || issue) return
       return action === 'export' ? exportPNG() : apply()
