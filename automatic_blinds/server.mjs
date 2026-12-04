@@ -14,7 +14,7 @@ const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
   ['config-editor.js', ['config-editor.js','text/javascript']],
-  ...['solar-grid.js','solar-map.js','sun-paths.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js'].map(file => [file,[file,'text/javascript']]),
+  ...['solar-grid.js','solar-map.js','sun-paths.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js'].map(file => [file,[file,'text/javascript']]),
   ['translations.js', ['translations.js','text/javascript']],
   ['style.css', ['style.css','text/css']],
 ])
@@ -83,6 +83,9 @@ export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassist
       if (request.method === 'POST' && path === 'api/config') {
         await runtime.import(await body(request))
         return json(response,200,{ok:true})
+      }
+      if (request.method === 'POST' && path === 'api/zone-movement') {
+        return json(response,200,await runtime.moveZone(await body(request)))
       }
       if (request.method === 'POST' && path === 'api/locks') {
         await runtime.changeLock(await body(request))

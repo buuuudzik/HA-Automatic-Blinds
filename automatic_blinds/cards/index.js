@@ -1,3 +1,4 @@
+import {presetIcon, presetIcons} from '../web/zone-preset.js'
 import {resolveLanguage,translations} from '../web/translations.js'
 import {visualAppearance} from '../web/blind-visual.js'
 
@@ -96,11 +97,14 @@ const cardCss = `
 const cardSheet = new CSSStyleSheet()
 cardSheet.replaceSync(cardCss)
 
-function operation(blind,action) {
+function operation(blind,action,preset) {
   if (['unknown','unavailable'].includes(blind.state)) return null
   const bits = blind.supportedFeatures
   if (action === 'stop') return bits & features.stop ? {service:'stop_cover'} : null
-  if (bits & features.position || (bits === undefined && Number.isFinite(blind.position))) {
+  const canSetPosition = bits & features.position || (bits === undefined && Number.isFinite(blind.position))
+  if (action === 'preset') return preset && canSetPosition ?
+    {service:'set_cover_position',position:blind.positionInversed ? 100 - preset.closedness : preset.closedness} : null
+  if (canSetPosition) {
     const opening = action === 'open'
     return {service:'set_cover_position',position:opening === blind.positionInversed ? 100 : 0}
   }
@@ -276,12 +280,16 @@ class BlindsCard extends HTMLElement {
     }).join('') || `<p class="muted">${escape(this.#t('widgetNoZones'))}</p>`}</div>`
   }
 
-  #coverControls(blinds,index) {
+  #coverControls(blinds,index,preset) {
     return `<div class="cover-controls" aria-label="${escape(this.#t(index === 'all' ? this.isZone ? 'widgetAllBlinds' : 'widgetAllSystemBlinds' : 'widgetManual'))}">
       ${['open','stop','close'].map(action =>
         this.#btn('cover','widget' + action[0].toUpperCase() + action.slice(1),moveIcon(blinds,action),
           `data-value="${action}" data-cover="${index}" ${!this.#view.connected ||
-            !blinds.some(blind => operation(blind,action)) ? 'disabled' : ''}`)).join('')}</div>`
+            !blinds.some(blind => operation(blind,action)) ? 'disabled' : ''}`)).join('')}
+      ${preset ? `<button type="button" data-action="cover" data-value="preset" data-cover="all"
+        ${this.#busy || this.#preview || this.#error || !this.#view.connected ||
+          !blinds.some(blind => operation(blind,'preset',preset)) ? 'disabled' : ''}>
+        ${icon(presetIcons[presetIcon(preset)])}${escape(preset.name)}</button>` : ''}</div>`
   }
 
   #zoneView(zone,controls) {
@@ -292,7 +300,7 @@ class BlindsCard extends HTMLElement {
     return `${inherited ? `<p class="warning">${escape(this.#t('inheritedLocks'))} · ${escape(inherited)}</p>` : ''}
       ${zone.reason ? `<p class="muted">${escape(zone.reason)}</p>` : ''}
       ${this.#locks(zone,controls)}${controls ? `<div class="group"><strong>${escape(this.#t('widgetAllBlinds'))}</strong>
-        ${this.#coverControls(zone.blinds,'all')}</div>` : ''}
+        ${this.#coverControls(zone.blinds,'all',zone.manualPreset)}</div>` : ''}
       <div class="covers">${zone.blinds.map((blind,i) => {
         const position = blind.position === undefined ? '—' : blind.position + '%'
         const target = blind.target === undefined ? '—' : blind.target + '%'
@@ -378,11 +386,11 @@ class BlindsCard extends HTMLElement {
         const change = action === 'flag' ? {feature:value,enabled:scope[value] === false} :
           {hours:Number(value),reason:this.#reason ?? scope.pause?.reason ?? 'service'}
         this.#channel.publish(await control('lock',{zoneId:zone?.id ?? null,...change}))
-      } else if (action === 'cover' && (!this.isZone || zone) && this.#view.connected && ['open','stop','close'].includes(value)) {
+      } else if (action === 'cover' && (!this.isZone || zone) && this.#view.connected && ['open','stop','close','preset'].includes(value)) {
         const blinds = this.isZone ? zone.blinds : this.#view.zones.flatMap(zone => zone.blinds)
         const targets = cover === 'all' ? blinds : blinds.slice(Number(cover),Number(cover) + 1)
         const moves = targets.flatMap(blind => {
-          const command = operation(blind,value)
+          const command = operation(blind,value,zone?.manualPreset)
           if (!command) return []
           const {service,position} = command
           return [this.#hass.callService('cover',service,{

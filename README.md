@@ -37,6 +37,10 @@ Use **Configuration** to create or edit the automation settings, Home Assistant 
 
 Download your configuration from the panel to back it up. Importing any configuration pauses control. Keep household-specific configuration in a separate local directory.
 
+## Manual zone control
+
+In **Overview**, use **Open all** or **Close all** to move the blinds in one zone. In **Configuration → Zones → Custom zone position**, you can add a third button with a name, an icon and a closedness between 1% and 99%. The button also appears on the zone dashboard card. Manual movements use Home Assistant cover controls and can be requested while automation is paused. The app records each panel request in **Control history**.
+
 ## Automation locks
 
 Use **Overview** to control automation, the day scene, the night scene and solar shading independently for the whole app or for one zone. A global lock also applies to every zone. Global day and night locks also prevent scheduled transitions to their respective scenes. Zone-only locks leave the shared scene helper available to other zones.

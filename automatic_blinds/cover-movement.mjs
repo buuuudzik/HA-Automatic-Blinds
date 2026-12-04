@@ -55,10 +55,10 @@ export function isCommandMovement(movement,blind,history) {
     const age = movement.at - Date.parse(command.sentAt ?? command.at)
     // HA can publish the state change in the same millisecond as the service starts.
     if (!Number.isFinite(age) || age < 0) continue
-    if (matchesContext(command,movement)) return true
+    if (matchesContext(command,movement)) return command.trigger !== 'manual'
     if (!recent && age <= COMMAND_SETTLE_MS) recent = command
   }
-  if (!recent) return false
+  if (!recent || recent.trigger === 'manual') return false
   if (movement.context?.user_id && movement.context.user_id !== recent.context?.user_id) return false
   return headsToward(recent,movement,blind)
 }

@@ -36,12 +36,12 @@ function fixture(t) {
     await runtime.stop()
     rmSync(temp,{recursive:true,force:true})
   })
-  const snapshot = ({scene = 'on', position = 100, coverUpdated, elevation = 33} = {}) => listeners.snapshot([
+  const snapshot = ({scene = 'on', position = 100, coverUpdated, elevation = 33, extra = []} = {}) => listeners.snapshot([
     state(entities.dayNightScene,scene), state(entities.enabledStatus,'on'),
     state(entities.sunStatus,'above_horizon',{azimuth:180,elevation}),
     state(entities.daySceneHour,'07:30:00'), state(entities.nightSceneHour,'21:00:00'),
     state(entities.temperature,'24'), state(entities.weather,'sunny'),
-    state(cover,'open',{current_position:position},coverUpdated),
+    state(cover,'open',{current_position:position},coverUpdated), ...extra,
   ],'Europe/Warsaw')
   const sceneChange = (oldValue,newValue) => listeners.event({data:{
     entity_id:entities.dayNightScene,
@@ -323,4 +323,41 @@ test('contextless movement away from the app target is external and a scene can 
   assert.equal(runtime.status().history[0].trigger,'scene-change')
   assert.equal(runtime.status().history[0].status,'accepted')
   assert.equal(runtime.status().summary.zones[0].blinds[0].lockedUntil,undefined)
+})
+
+test('zone controls open, close and apply the named preset using each blind’s position scale',async t => {
+  const {runtime,calls,snapshot} = fixture(t)
+  const direct = 'cover.direct_window'
+  const native = 'cover.native_window'
+  const other = 'cover.other_zone'
+  const input = structuredClone(config)
+  input.zones[0].manualPreset = {name:'Half shade',closedness:35,icon:'sun'}
+  input.zones[0].blinds.push({name:'Direct',entityId:direct},{name:'Native',entityId:native})
+  input.zones.push({id:'other',name:'Other',blinds:[{name:'Other',entityId:other}]})
+  snapshot({extra:[
+    state(direct,'open',{current_position:0,supported_features:4}),
+    state(native,'open',{supported_features:3}),
+    state(other,'open',{current_position:20,supported_features:4}),
+  ]})
+  await runtime.import(input)
+  const move = action => runtime.moveZone({zoneId:'living-room',action})
+  assert.deepEqual(await move('open'),{accepted:3,total:3})
+  assert.deepEqual(await move('close'),{accepted:3,total:3})
+  assert.deepEqual(await move('preset'),{accepted:2,total:3})
+  assert.deepEqual(calls.map(call => [call.target.entity_id, call.service,call.service_data?.position]),[
+    [cover,'set_cover_position',100],[direct,'set_cover_position',0],[native,'open_cover',undefined],
+    [cover,'set_cover_position',0],[direct,'set_cover_position',100],[native,'close_cover',undefined],
+    [cover,'set_cover_position',65],[direct,'set_cover_position',35],
+  ])
+  const {history} = runtime.status()
+  assert.equal(history[0].trigger,'manual')
+  assert.equal(history[0].status,'error')
+  assert.equal(history[1].reason,'Half shade')
+  assert.deepEqual(runtime.widgetView().zones[0].manualPreset,input.zones[0].manualPreset)
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+  await assert.rejects(runtime.moveZone({zoneId:'other',action:'preset'}),/missing position preset/)
+  await assert.rejects(runtime.moveZone({zoneId:'unknown',action:'open'}),/Unknown zone/)
+  input.zones[0].manualPreset.icon = 'unsupported'
+  assert.throws(() => runtime.import(input),/Invalid manual position preset/)
 })

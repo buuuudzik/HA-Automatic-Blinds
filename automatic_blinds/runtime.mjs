@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
-import {AutomaticBlinds, MANUAL_LOCK_MS, SUMMARY_KEY, isSceneCommand, fromDevicePosition} from './core.mjs'
+import {AutomaticBlinds, MANUAL_LOCK_MS, SUMMARY_KEY, isSceneCommand, fromDevicePosition, toDevicePosition} from './core.mjs'
 import {coverMovement, isCommandMovement} from './cover-movement.mjs'
 import {exportConfig, validateConfig} from './configuration.mjs'
 
@@ -124,21 +124,27 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     for (const entry of entries) record('history', entry)
     save()
     if (!data.armed) return
-    await Promise.all(entries.map(async entry => {
+    await sendEntries(entries)
+  }
+
+  async function sendEntries(entries) {
+    await Promise.all(entries.filter(entry => entry.status === 'pending').map(async entry => {
       const startedAt = now()
       entry.sentAt = new Date(startedAt).toISOString()
       try {
         const response = await ha.call('call_service', {
           domain:entry.scene ? 'input_boolean' : 'cover',
-          service:entry.scene ? 'turn_' + entry.scene : 'set_cover_position',
+          service:entry.scene ? 'turn_' + entry.scene : entry.service ?? 'set_cover_position',
           target:{entity_id:entry.entityId},
-          ...(entry.scene ? {} : {service_data:{position:entry.position}}),
+          ...(!entry.scene && !entry.service ? {service_data:{position:entry.position}} : {}),
         })
         entry.status = 'accepted'
         if (!entry.scene) {
           const context = response?.context
           if (context?.id) entry.context = {id:context.id, user_id:context.user_id}
-          if (trigger === 'scene-change' && data.manualMoves[entry.entityId] <= startedAt) {
+          if (entry.trigger === 'manual') {
+            data.manualMoves[entry.entityId] = startedAt
+          } else if (entry.trigger === 'scene-change' && data.manualMoves[entry.entityId] <= startedAt) {
             delete data.manualMoves[entry.entityId]
           }
         }
@@ -227,7 +233,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const zones = config?.zones.map((zone,index) => {
         const summary = data.summary?.zones[index]
         return {
-          id:String(zone.id), name:zone.name, enabled:zone.enabled !== false,
+          id:String(zone.id), name:zone.name, enabled:zone.enabled !== false, manualPreset:zone.manualPreset,
           lock:zoneLock(zone) ?? {}, shade:summary?.shade, reason:summary?.reason ?? summary?.sunInWindow,
           blinds:zone.blinds.map(blind => {
             const state = states.get(blind.entityId)
@@ -289,6 +295,39 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         data.armed = value
         log('info','app',value ? 'Control enabled' : 'Control paused')
         save()
+      })
+    },
+    moveZone({zoneId,action} = {}) {
+      return enqueue(async () => {
+        if (!connected) throw new Error('Home Assistant is disconnected.')
+        const zone = typeof zoneId === 'string' && config?.zones.find(zone => String(zone.id) === zoneId)
+        if (!zone) throw new Error('Unknown zone.')
+        const target = action === 'open' ? 0 : action === 'close' ? 100 :
+          action === 'preset' ? zone.manualPreset?.closedness : undefined
+        if (target === undefined) throw new Error('Unknown zone movement or missing position preset.')
+        const at = new Date(now()).toISOString()
+        const entries = zone.blinds.map(blind => {
+          const state = states.get(blind.entityId)
+          const raw = state?.attributes?.current_position
+          const features = state?.attributes?.supported_features
+          const available = state && !['unknown','unavailable'].includes(state.state)
+          const canSetPosition = features === undefined || Boolean(features & 4)
+          const service = canSetPosition ? undefined : action === 'open' && features & 1 ? 'open_cover' :
+            action === 'close' && features & 2 ? 'close_cover' : undefined
+          const error = !available ? 'Blind is unavailable.' :
+            !canSetPosition && !service ? 'Blind does not support this movement.' : undefined
+          return {
+            at, trigger:'manual', entityId:blind.entityId, name:blind.name,
+            previous:Number.isFinite(raw) ? fromDevicePosition(blind,raw) : undefined,
+            target, position:toDevicePosition(blind,target), service,
+            reason:action === 'preset' ? zone.manualPreset.name : action === 'open' ? 'Open zone' : 'Close zone',
+            status:error ? 'error' : 'pending', error,
+          }
+        })
+        for (const entry of entries) record('history',entry)
+        save()
+        await sendEntries(entries)
+        return {accepted:entries.filter(entry => entry.status === 'accepted').length,total:entries.length}
       })
     },
     changeLock(value) {

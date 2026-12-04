@@ -1,3 +1,4 @@
+import {presetIcons} from './web/zone-preset.js'
 import {appearances, movements} from './web/blind-visual.js'
 import {CELLS, MAX_IMAGE_LENGTH} from './web/solar-grid.js'
 
@@ -53,6 +54,12 @@ export function validateConfig(config) {
     if (sun !== undefined && (!object(sun) || !angles.every(key => Number.isFinite(sun[key])) ||
         sun.azimuthMinOffset > sun.azimuthMaxOffset || sun.elevationMin > sun.elevationMax)) {
       throw new Error('Invalid solar range: ' + zone.name)
+    }
+    const preset = zone.manualPreset
+    if (preset !== undefined && (!object(preset) || !name(preset.name) || preset.name.length > 60 ||
+        !Number.isInteger(preset.closedness) || !within(preset.closedness,1,99) ||
+        (preset.icon !== undefined && !Object.hasOwn(presetIcons,preset.icon)))) {
+      throw new Error('Invalid manual position preset in zone: ' + zone.name)
     }
     const map = zone.solarMap
     if (map !== undefined && (!object(map) || typeof map.enabled !== 'boolean' || !Array.isArray(map.windows) ||

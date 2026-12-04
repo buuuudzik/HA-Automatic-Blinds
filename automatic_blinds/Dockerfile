@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY core ./core
 COPY cards ./cards
-COPY web/translations.js web/blind-visual.js ./web/
+COPY web/translations.js web/blind-visual.js web/zone-preset.js ./web/
 COPY web/solar-grid.js ./web/solar-grid.js
 RUN npm run build
 

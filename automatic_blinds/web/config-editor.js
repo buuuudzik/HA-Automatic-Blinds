@@ -1,3 +1,4 @@
+import {presetIcon, presetIcons} from './zone-preset.js'
 import {appearances, movements, visualAppearance} from './blind-visual.js'
 
 const entities = {
@@ -89,6 +90,18 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
           </select>
         </label>
       </div>
+      <div class="editor-solar">
+        ${check(path + '.manualPreset','zonePreset',Boolean(zone.manualPreset))}
+        ${zone.manualPreset ? `<div class="editor-grid">
+          ${field(path + '.manualPreset.name','zonePresetName',zone.manualPreset.name,'required maxlength="60"')}
+          ${field(path + '.manualPreset.closedness','zonePresetClosedness',zone.manualPreset.closedness,'type="number" min="1" max="99" step="1" required')}
+          <div class="preset-icon-field">
+            ${choices(path + '.manualPreset.icon','zonePresetIcon',
+              Object.keys(presetIcons).map(value => [value,'preset-icon-' + value]),presetIcon(zone.manualPreset))}
+            <span data-preset-icon="${path}" aria-hidden="true">${icon(presetIcon(zone.manualPreset))}</span>
+          </div>
+        </div>` : ''}
+      </div>
       ${zone.solarMap?.windows.length ? `<p class="muted">${escape(t(zone.solarMap.enabled ? 'mapUsed' : 'mapPreviewOnly'))} · ${zone.solarMap.windows.length} ${escape(t('mapWindowsCount'))}</p>` : ''}
       <div class="editor-solar">
         ${zonePreview(zone,`data-edit="map" data-item="${path}"`)}
@@ -145,8 +158,9 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     const path = input.dataset.path
     if (!path) return
     const [parent,key] = locate(path)
-    if (key === 'sunConfig') {
-      if (input.checked) parent[key] = {...solarDefaults}
+    if (key === 'sunConfig' || key === 'manualPreset') {
+      if (input.checked) parent[key] = key === 'sunConfig' ? {...solarDefaults} :
+        {name:t('zonePresetDefault'),closedness:50,icon:'blinds'}
       else delete parent[key]
       dirty = true
       render(`[data-path="${path}"]`)
@@ -159,6 +173,10 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     else parent[key] = value
     dirty = true
     updateButtons()
+    if (key === 'icon' && path.includes('.manualPreset.')) {
+      const preview = root.querySelector(`[data-preset-icon="${path.split('.manualPreset.')[0]}"]`)
+      if (preview) preview.innerHTML = icon(presetIcon(parent))
+    }
     if (path.includes('.sunConfig.')) repaintPreviews(path.split('.')[1])
     if (['appearance','movement','hasDayNightStripes'].includes(key)) {
       const preview = root.querySelector(`[data-blind-preview="${path.slice(0,path.lastIndexOf('.'))}"]`)

@@ -353,3 +353,26 @@ for (const [key,en,pl,de] of widgetLabels) {
   Object.assign(translations.pl,{[key]:pl})
   Object.assign(translations.de,{[key]:de})
 }
+
+const zoneMovementLabels = [
+  ['openAll','Open all','Otwórz wszystkie','Alle öffnen'],
+  ['closeAll','Close all','Zamknij wszystkie','Alle schließen'],
+  ['manual','Manual','Ręczne','Manuell'],
+  ['zoneMovementResult','Home Assistant accepted {accepted} of {total} requests. See Control history for details.','Home Assistant przyjął {accepted} z {total} poleceń. Szczegóły są w historii sterowania.','Home Assistant hat {accepted} von {total} Befehlen angenommen. Details stehen im Steuerungsverlauf.'],
+  ['zonePreset','Custom zone position','Własna pozycja strefy','Benutzerdefinierte Zonenposition'],
+  ['zonePresetName','Button name','Nazwa przycisku','Schaltflächenname'],
+  ['zonePresetClosedness','Closedness (%)','Domknięcie (%)','Schließgrad (%)'],
+  ['zonePresetIcon','Button icon','Ikona przycisku','Schaltflächensymbol'],
+  ['zonePresetDefault','Third position','Trzecia pozycja','Dritte Position'],
+  ['preset-icon-blinds','Blinds','Roleta','Rollo'],
+  ['preset-icon-sun','Sun','Słońce','Sonne'],
+  ['preset-icon-moon','Moon','Księżyc','Mond'],
+  ['preset-icon-compass','Compass','Kompas','Kompass'],
+  ['preset-icon-clock','Clock','Zegar','Uhr'],
+  ['preset-icon-overview','Grid','Siatka','Raster'],
+]
+for (const [key,en,pl,de] of zoneMovementLabels) {
+  Object.assign(translations.en,{[key]:en})
+  Object.assign(translations.pl,{[key]:pl})
+  Object.assign(translations.de,{[key]:de})
+}

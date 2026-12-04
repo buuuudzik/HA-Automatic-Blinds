@@ -201,3 +201,9 @@ blind-visual { display: block; min-width: 0; }
 blind-visual canvas { display: block; width: 100%; height: auto; }
 .editor-blind-preview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
 .editor-blind-preview blind-visual { width: 106px; }
+
+.zone-movement { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .45rem; }
+.zone-movement button { font-size: .85rem; min-height: 2rem; padding: .3rem .55rem; }
+.preset-icon-field { display: flex; align-items: end; gap: .5rem; }
+.preset-icon-field .editor-field { flex: 1; }
+.preset-icon-field > span { display: grid; place-items: center; min-height: 2.4rem; width: 2rem; color: var(--accent); }

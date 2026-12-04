@@ -1,3 +1,4 @@
+import {presetIcon} from './zone-preset.js'
 import {createWidgetSetup} from './widget-setup.js'
 import {visualAppearance} from './blind-visual.js'
 import {createSolarMap, drawZonePreview, solarRangeLabel} from './solar-map.js'
@@ -222,6 +223,12 @@ function overview() {
       ${zonePreview(zone,`data-action="view-map" data-zone="${index}"`)}
       ${decision?.reason ? `<p class="muted">${escape(decision.reason)}</p>` : ''}
       ${decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
+      <div class="zone-movement" role="group" aria-label="${escape(t('widgetAllBlinds'))}">
+        ${[['open',t('openAll'),'play'],['close',t('closeAll'),'close'],
+          ...(zone.manualPreset ? [['preset',zone.manualPreset.name,presetIcon(zone.manualPreset)]] : [])]
+          .map(([action,label,symbol]) => `<button type="button" data-action="zone-${action}" data-zone="${index}"
+            ${busy || !data.connected ? 'disabled' : ''}>${icon(symbol)}${escape(label)}</button>`).join('')}
+      </div>
       ${lockPanel(index)}<div class="blinds">${rows}</div></section>`
   }).join('')
   return `<section class="panel control"><div><div class="control-title">${heading('control')}${pill(data.armed ? 'active' : 'paused',data.armed ? 'teal' : 'amber')}</div>
@@ -363,15 +370,17 @@ async function mutate(path, payload, success) {
     const response = await fetch('./api/' + path,{
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     })
-    if (!response.ok) throw new Error((await response.json()).error ?? 'HTTP ' + response.status)
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error ?? 'HTTP ' + response.status)
+    const notice = typeof success === 'function' ? success(result) : {text:t(success)}
     try {
       await refresh()
     } catch (error) {
       if (path === 'config') data = {...data, config:payload, armed:false}
-      message(t(success) + ' ' + error.message,true)
+      message(notice.text + ' ' + error.message,true)
       return true
     }
-    message(t(success))
+    message(notice.text,notice.warning)
     return true
   } catch (error) {
     message(error.message,true)
@@ -413,6 +422,12 @@ view.addEventListener('click',event => {
   const action = event.target.closest('button')?.dataset.action
   if (action === 'arm' && (data.armed || confirm(t('enableConfirm')))) {
     void mutate('control',{armed:!data.armed},'saved')
+  } else if (['zone-open','zone-close','zone-preset'].includes(action)) {
+    const zone = data.config.zones[Number(event.target.closest('button').dataset.zone)]
+    void mutate('zone-movement',{zoneId:String(zone.id),action:action.slice(5)},({accepted,total}) => ({
+      text:t('zoneMovementResult').replace('{accepted}',accepted).replace('{total}',total),
+      warning:accepted !== total,
+    }))
   } else if (action === 'view-map') {
     const zone = data.config.zones[Number(event.target.closest('button').dataset.zone)]
     mapEditor.open({name:zone.name,map:zone.solarMap,range:zone.sunConfig,environment:mapEnvironment()})
