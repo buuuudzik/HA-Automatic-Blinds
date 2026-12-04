@@ -4,10 +4,14 @@ import {dirname} from 'node:path'
 import {AutomaticBlinds, MANUAL_LOCK_MS, SUMMARY_KEY, isSceneCommand, fromDevicePosition, toDevicePosition} from './core.mjs'
 import {coverMovement, isCommandMovement} from './cover-movement.mjs'
 import {exportConfig, validateConfig} from './configuration.mjs'
+import {bedroomDistance,DEFAULT_SHADE_DELAY,DEFAULT_TRAVEL_SECONDS,sceneGroups} from './scene-movement.mjs'
 
-const LIMITS = {runs: 1440, history: 1000, logs: 1000}
+const RECORD_LIMIT = 1000
+const RECORD_AGE = 30 * 24 * 60 * 60 * 1000
+const RECORD_TYPES = ['runs','history','logs']
 const sceneState = state => state === 'on' || state === 'off'
-const nightEpochFor = state => state?.state === 'off' ? state.last_changed ?? state.last_updated ?? 'off' : undefined
+const sceneEpochFor = state => state?.last_changed ?? state?.last_updated ?? state?.state
+const nightEpochFor = state => state?.state === 'off' ? sceneEpochFor(state) : undefined
 const NIGHT_RETRY_INTERVAL = 90_000
 const NIGHT_RETRY_BACKOFF = 10 * 60_000
 const NIGHT_QUICK_ATTEMPTS = 3
@@ -28,7 +32,7 @@ function readLockChange(value) {
 
 export function createRuntime({ha, file, now = Date.now, consoleLog = console.log}) {
   mkdirSync(dirname(file), {recursive:true})
-  const data = {config:null, armed:false, manualMoves:{}, summary:null, runs:[], history:[], logs:[], locks:{global:{},zones:[]}}
+  const data = {config:null, armed:false, manualMoves:{}, summary:null, scenePlan:null, sceneBusyUntil:0, dayProgress:null, runs:[], history:[], logs:[], locks:{global:{},zones:[]}}
   try {
     const saved = JSON.parse(readFileSync(file, 'utf8'))
     Object.assign(data,saved)
@@ -50,14 +54,38 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   let queue = Promise.resolve()
   let timer
   let manualExpiryTimer
+  let sceneTimer
+  let stopped = false
   let storageError = null
   let connectionError = null
+  let nextRecordExpiry = -Infinity
+  let recordsDirty = false
+
+  function pruneRecords() {
+    const timestamp = now()
+    if (timestamp < nextRecordExpiry) return false
+    nextRecordExpiry = Infinity
+    let changed = false
+    for (const key of RECORD_TYPES) {
+      const current = data[key]
+      const entries = current.filter(entry => Date.parse(entry?.at) + RECORD_AGE > timestamp).slice(0,RECORD_LIMIT)
+      if (entries.length !== current.length) {
+        data[key] = entries
+        changed = true
+      }
+      for (const entry of entries) nextRecordExpiry = Math.min(nextRecordExpiry,Date.parse(entry.at)+RECORD_AGE)
+    }
+    recordsDirty ||= changed
+    return changed
+  }
 
   function save() {
+    pruneRecords()
     try {
       writeFileSync(file + '.tmp', JSON.stringify(data), {mode:0o600})
       renameSync(file + '.tmp', file)
       storageError = null
+      recordsDirty = false
     } catch (error) {
       data.armed = false
       storageError = error.message
@@ -65,7 +93,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     }
   }
 
-  let recovered = false
+  let recovered = pruneRecords()
   for (const entry of data.history) {
     if (entry.status !== 'pending') continue
     entry.status = 'unknown'
@@ -75,7 +103,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
 
   function record(key, entry) {
     data[key].unshift(entry)
-    data[key].length = Math.min(data[key].length, LIMITS[key])
+    if (data[key].length > RECORD_LIMIT) data[key].length = RECORD_LIMIT
+    nextRecordExpiry = Math.min(nextRecordExpiry,Date.parse(entry.at)+RECORD_AGE)
   }
 
   function log(level, source, message) {
@@ -140,19 +169,130 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     }
   }
 
+  function scenePlanMatches(plan,state) {
+    return state?.state === (plan.scene === 'day' ? 'on' : 'off') && plan.epoch === sceneEpochFor(state)
+  }
+
+  function shadeHolds(at,state) {
+    const holds = new Map()
+    if (state?.state !== 'on') return holds
+    const plan = data.scenePlan
+    if (plan?.scene === 'day' && scenePlanMatches(plan,state)) {
+      for (const entry of plan.groups.flat()) holds.set(entry.zoneId,{})
+    }
+    const epoch = sceneEpochFor(state)
+    const progress = data.dayProgress?.epoch === epoch ? data.dayProgress : undefined
+    // A snapshot without a recorded day scene can only provide the helper's transition time.
+    const transition = Date.parse(epoch)
+    for (const zone of config.zones) {
+      const id = String(zone.id)
+      if (!zone.blinds.length) continue
+      const completedAt = progress && Object.hasOwn(progress.ends,id) ? progress.ends[id] : transition
+      const minutes = zone.shadeDelayMinutes ?? config.settings.shadeDelayMinutes ?? DEFAULT_SHADE_DELAY
+      const until = completedAt + minutes*60_000
+      if (!holds.has(id) && until > at) holds.set(id,{until})
+    }
+    return holds
+  }
+
+  function scheduleSceneGroup() {
+    clearTimeout(sceneTimer)
+    if (stopped || !connected || !data.armed || !data.scenePlan?.groups.length) return
+    sceneTimer = setTimeout(() => enqueue(advanceScenePlan),Math.max(0,data.sceneBusyUntil-now()))
+    sceneTimer.unref()
+  }
+
+  function sceneMovement(entry,plan,timestamp) {
+    const zone = config.zones.find(zone => String(zone.id) === entry.zoneId)
+    const blind = zone?.blinds.find(blind => blind.entityId === entry.entityId)
+    const scopeAllows = scope => scope?.enabled !== false && scope?.[plan.scene] !== false &&
+      !(scope?.pause?.until > timestamp)
+    if (!blind || zone.enabled === false || (plan.scene === 'day' && zone.isBedroom) ||
+        !scopeAllows(data.locks.global) || !scopeAllows(zoneLock(zone)) ||
+        (config.entities.enabledStatus && states.get(config.entities.enabledStatus)?.state !== 'on')) return
+    const manualAt = data.manualMoves[entry.entityId]
+    if (manualAt > plan.startedAt || (plan.scene === 'night' && manualAt + MANUAL_LOCK_MS > timestamp)) return
+    const current = directMovement(blind,entry.target,entry)
+    return {...entry,...current,service:entry.service ?? current.service,
+      at:new Date(timestamp).toISOString(),travelSeconds:blind.travelSeconds ?? DEFAULT_TRAVEL_SECONDS}
+  }
+
+  async function advanceScenePlan() {
+    clearTimeout(sceneTimer)
+    const plan = data.scenePlan
+    if (!plan || stopped || !connected || !data.armed || !config) return
+    if (!scenePlanMatches(plan,states.get(config.entities.dayNightScene))) {
+      data.scenePlan = null
+      save()
+      return
+    }
+    if (data.sceneBusyUntil > now()) {
+      scheduleSceneGroup()
+      return
+    }
+    while (!stopped && connected && plan.groups.length && data.sceneBusyUntil <= now() &&
+        scenePlanMatches(plan,states.get(config.entities.dayNightScene))) {
+      const timestamp = now()
+      const movements = plan.groups.shift().map(entry => sceneMovement(entry,plan,timestamp)).filter(Boolean)
+      if (!movements.length) continue
+      const pending = movements.filter(entry => entry.status === 'pending')
+      const previous = data.dayProgress?.ends ?? {}
+      const estimate = entry => (entry.sentAt ? Date.parse(entry.sentAt) : timestamp) +
+        (entry.previous === entry.target ? 0 : entry.travelSeconds*1000)
+      function updateTiming(entries) {
+        data.sceneBusyUntil = Math.max(timestamp,...entries.map(estimate))
+        if (plan.scene === 'day') {
+          const ends = new Map(Object.entries(previous))
+          for (const entry of entries) {
+            ends.set(entry.zoneId,Math.max(ends.get(entry.zoneId) ?? 0,estimate(entry)))
+          }
+          data.dayProgress = {epoch:plan.epoch,ends:Object.fromEntries(ends)}
+        }
+      }
+      // Persist the estimated completion before dispatch so a restart respects movements already in flight.
+      updateTiming(pending)
+      for (const entry of movements) record('history',entry)
+      save()
+      await sendEntries(movements)
+      updateTiming(pending.filter(entry => entry.status === 'accepted' || entry.status === 'unknown'))
+    }
+    if (!plan.groups.length) data.scenePlan = null
+    save()
+    scheduleSceneGroup()
+  }
+
+  async function queueScene(scene,state,entries,timestamp) {
+    const zoneByBlind = new Map(config.zones.flatMap(zone => zone.blinds.map(blind => [blind.entityId,zone])))
+    const movements = entries.map(entry => {
+      const zone = zoneByBlind.get(entry.entityId)
+      return {...entry,zoneId:String(zone.id),distance:bedroomDistance(zone)}
+    })
+    const epoch = sceneEpochFor(state)
+    const groups = sceneGroups(movements,scene,config.settings)
+    data.scenePlan = groups.length ? {scene,epoch,startedAt:timestamp,groups} : null
+    if (scene === 'day' && data.dayProgress?.epoch !== epoch) data.dayProgress = {epoch,ends:{}}
+    save()
+    await advanceScenePlan()
+  }
+
   async function run(trigger, scene, summaryOnly = false) {
     if (!connected || !config) return
+    if (!scene && !summaryOnly && data.scenePlan) await advanceScenePlan()
     const timestamp = now()
     const seenScene = states.get(config.entities.dayNightScene)
     if (!sceneState(seenScene?.state)) return
+    if (scene && data.scenePlan && !scenePlanMatches(data.scenePlan,seenScene)) {
+      data.scenePlan = null
+      clearTimeout(sceneTimer)
+    }
     const nightEpoch = nightEpochFor(seenScene)
-    const nightCorrections = scene ? new Set() : nightCorrectionsFor(nightEpoch,timestamp)
+    const nightCorrections = scene || data.scenePlan ? new Set() : nightCorrectionsFor(nightEpoch,timestamp)
     const values = new Map([[SUMMARY_KEY,data.summary]])
     const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
     const locks = {global:data.locks.global,zones:config.zones.map(zoneLock)}
     const engine = new AutomaticBlinds(
       config, () => timestamp, store, states, clock,
-      (source,message) => log('debug',source,message), locks, data.manualMoves, nightCorrections,
+      (source,message) => log('debug',source,message), locks, data.manualMoves, nightCorrections, shadeHolds(timestamp,seenScene),
     )
     const commands = scene ? engine.onSceneChange(scene) : engine.onScheduleEvent()
     const summary = {...store.get(SUMMARY_KEY), armed:data.armed}
@@ -181,10 +321,13 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         status:data.armed ? 'pending' : 'preview',
       }
     })
+    if (data.armed && (scene || (entries.length && entries.every(entry => entry.nightEpoch !== undefined)))) {
+      await queueScene(scene ?? 'night',seenScene,entries,timestamp)
+      return
+    }
     for (const entry of entries) record('history', entry)
     save()
-    if (!data.armed) return
-    await sendEntries(entries)
+    if (data.armed) await sendEntries(entries)
   }
 
   async function sendEntries(entries) {
@@ -259,13 +402,14 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       enqueue(async () => {
         log('info','app','Connected to Home Assistant')
         save()
-        if (data.armed && nightEpochFor(states.get(config?.entities.dayNightScene))) await run('schedule')
+        if (data.armed && (data.scenePlan || nightEpochFor(states.get(config?.entities.dayNightScene)))) await run('schedule')
       })
     },
     connection(active, reason) {
       connected = active
       connectionError = reason
       scheduleManualExpiry()
+      scheduleSceneGroup()
       enqueue(() => { log('warning','app',reason); save() })
     },
     event(event) {
@@ -304,13 +448,42 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const minute = Math.floor(now() / 60000)
       if (minute !== lastMinute) {
         lastMinute = minute
-        enqueue(() => run('schedule'))
+        enqueue(() => {
+          pruneRecords()
+          if (recordsDirty) save()
+          return run('schedule')
+        })
       }
       schedule()
     }, 60000 - now() % 60000)
     timer.unref()
   }
   schedule()
+
+  function commitConfiguration(next,pause) {
+    config = next
+    data.config = exportConfig(next)
+    configRevision = revision(data.config)
+    const zoneIds = new Set(next.zones.map(zone => String(zone.id)))
+    data.locks.zones = data.locks.zones.filter(entry => zoneIds.has(entry.id))
+    if (pause) {
+      data.armed = false
+      data.scenePlan = null
+      data.dayProgress = null
+    }
+    blinds = indexBlinds(next)
+    data.manualMoves = Object.fromEntries(Object.entries(data.manualMoves).filter(([id]) => blinds.has(id)))
+    data.summary = null
+    scheduleSceneGroup()
+    log('info','app',pause ? 'Configuration imported. Control paused.' : 'Configuration saved.')
+    save()
+    scheduleManualExpiry()
+  }
+
+  function replaceConfiguration(value,{pause}) {
+    const next = validateConfig(value)
+    return enqueue(() => commitConfiguration(next,pause))
+  }
 
   return {
     widgetView() {
@@ -346,6 +519,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     },
     configuration() { return {config:data.config, configRevision} },
     status({includeConfig = true} = {}) {
+      pruneRecords()
       const inputs = config ? Object.fromEntries(Object.keys(config.entitiesIndex).map(id => [id, states.get(id) ?? null])) : {}
       const positions = config?.zones.flatMap(zone => zone.blinds.map(blind => {
         const value = states.get(blind.entityId)?.attributes?.current_position
@@ -354,26 +528,35 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       return {
         connected, connectionError, storageError, timeZone, armed:data.armed,
         locks:data.locks, clockAt:now(),
+        shadingHolds:config ? Array.from(shadeHolds(now(),states.get(config.entities.dayNightScene)),
+          ([zoneId,{until}]) => ({zoneId,until})) : [],
+        sceneQueue:data.scenePlan ? {scene:data.scenePlan.scene,
+          remaining:data.scenePlan.groups.reduce((count,group) => count+group.length,0),
+          nextAt:new Date(Math.max(data.scenePlan.startedAt,data.sceneBusyUntil)).toISOString()} : undefined,
         ...(includeConfig ? {config:data.config} : {}), configRevision, location, inputs, positions, summary:data.summary,
-        runs:data.runs.slice(0,200), history:data.history, logs:data.logs,
+        runs:includeConfig ? data.runs : data.runs.map(({at,trigger,scene,result}) => ({at,trigger,scene,result})),
+        history:data.history, logs:data.logs,
         nextEvaluation:new Date((Math.floor(now() / 60000) + 1) * 60000).toISOString(),
       }
     },
-    import(value) {
-      const next = validateConfig(value)
+    import(value) { return replaceConfiguration(value,{pause:true}) },
+    saveConfiguration(value) { return replaceConfiguration(value,{pause:false}) },
+    saveZone(value) {
       return enqueue(() => {
-        config = next
-        data.config = exportConfig(next)
-        configRevision = revision(data.config)
-        const zoneIds = new Set(next.zones.map(zone => String(zone.id)))
-        data.locks.zones = data.locks.zones.filter(entry => zoneIds.has(entry.id))
-        data.armed = false
-        blinds = indexBlinds(next)
-        data.manualMoves = Object.fromEntries(Object.entries(data.manualMoves).filter(([id]) => blinds.has(id)))
-        data.summary = null
-        log('info','app','Configuration imported. Control paused.')
-        save()
-        scheduleManualExpiry()
+        if (!config || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid zone.')
+        const next = exportConfig(config)
+        const zones = [...next.zones]
+        if (value.id === undefined) {
+          const used = new Set(zones.map(zone => String(zone.id)))
+          let id = 1
+          while (used.has(String(id))) id++
+          zones.push({...value,id})
+        } else {
+          const index = zones.findIndex(zone => String(zone.id) === String(value.id))
+          if (index < 0) throw new Error('Unknown zone.')
+          zones[index] = {...value,id:zones[index].id}
+        }
+        commitConfiguration(validateConfig({...next,zones}),false)
       })
     },
     arm(value) {
@@ -384,7 +567,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         log('info','app',value ? 'Control enabled' : 'Control paused')
         save()
         scheduleManualExpiry()
-        if (value && nightEpochFor(states.get(config?.entities.dayNightScene))) return run('schedule')
+        scheduleSceneGroup()
+        if (value && (data.scenePlan || nightEpochFor(states.get(config?.entities.dayNightScene)))) return run('schedule')
       })
     },
     resumeNightBlind({zoneId,entityId} = {}) {
@@ -469,6 +653,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       return enqueue(() => run('schedule'))
     },
     async stop() {
+      stopped = true
+      clearTimeout(sceneTimer)
       clearTimeout(timer)
       clearTimeout(manualExpiryTimer)
       disconnect()

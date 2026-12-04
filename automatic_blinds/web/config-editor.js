@@ -25,11 +25,16 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
   let locale
   let environment
   let environmentKey
+  let mode = 'list'
+  const expanded = new WeakSet()
+  let detailZones = new WeakMap()
 
   const field = (path, label, value, options = '') => `<label class="editor-field">${escape(t(label))}
     <input data-path="${path}" value="${escape(value ?? '')}" ${options}></label>`
   const number = (path, label, value, required = false) =>
     field(path,label,value,`type="number" step="any" ${required ? 'required' : ''}`)
+  const integer = (path,label,value,min,max,placeholder = '',attributes = '') =>
+    field(path,label,value,`type="number" step="1" min="${min}" max="${max}" placeholder="${placeholder}" ${attributes}`)
   const check = (path,label,checked) => `<label class="editor-check">
     <input data-path="${path}" type="checkbox" ${checked ? 'checked' : ''}>${escape(t(label))}</label>`
   const choices = (path,label,options,selected) => `<label class="editor-field">${escape(t(label))}
@@ -41,8 +46,39 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
 
   function render(focus) {
     if (!draft) return
-    root.innerHTML = `<form id="config-form">
-      <fieldset class="editor-sections" ${locked ? 'disabled' : ''}>
+    for (const details of root.querySelectorAll('details[data-editor-zone]')) {
+      const zone = detailZones.get(details)
+      if (!zone) continue
+      if (details.open) expanded.add(zone)
+      else expanded.delete(zone)
+    }
+    const toolbar = (heading,saveLabel) => `<div class="panel editor-toolbar">
+      ${title(heading,'configuration')}
+      <div class="actions">
+        ${saved ? action('list','backToZones','close') : ''}
+        ${action('reset','resetEdits','history')}
+        <button type="submit">${icon('save')}${escape(t(saveLabel))}</button>
+      </div>
+    </div>`
+    if (mode === 'list') {
+      root.innerHTML = `<fieldset class="editor-sections" ${locked ? 'disabled' : ''}>
+        <section class="panel">
+          <div class="zone-head">${title('zones','overview')}<div class="actions">
+            ${action('bulk','editAllSettings','configuration')}
+            ${action('addZone','addZone','add')}
+          </div></div>
+          <div class="editor-zones">${draft.zones.map((zone,index) => `<div class="editor-zone zone-list-entry">
+            <h3>${escape(zone.name)}</h3>
+            ${zonePreview(zone,`data-edit="viewZoneMap" data-item="zones.${index}"`)}
+            ${action('editZone','editZone','configuration','zones.'+index)}
+          </div>`).join('')}</div>
+        </section>
+      </fieldset>`
+    } else {
+      root.innerHTML = `<form id="config-form">
+        <fieldset class="editor-sections" ${locked ? 'disabled' : ''}>
+        ${mode === 'zone' ? `${toolbar(draft.zones[0].id === undefined ? 'addZone' : 'editZone','saveZone')}
+          <section class="panel">${zoneEditor(draft.zones[0],0)}</section>` : `${toolbar('editAllSettings','saveConfig')}
         <section class="panel">${title('automationSettings','configuration')}
           <div class="editor-grid">
             ${number('settings.minTemp','minTemp',draft.settings.minTemp)}
@@ -50,6 +86,12 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             ${check('settings.notBeforeSun','notBeforeSun',draft.settings.notBeforeSun)}
             ${check('settings.sunCorrectionOnlyAtQuarterHours','sunCorrectionOnlyAtQuarterHours',draft.settings.sunCorrectionOnlyAtQuarterHours !== false)}
             ${check('settings.logging','logging',draft.settings.logging)}
+            ${choices('settings.sceneGrouping','sceneGrouping',[
+              ['limited','sceneGroupingLimited'],['bedroom','sceneGroupingBedroom'],['all','sceneGroupingAll'],
+            ],draft.settings.sceneGrouping ?? 'limited')}
+            ${(draft.settings.sceneGrouping ?? 'limited') === 'limited' ?
+              integer('settings.sceneMaxConcurrent','sceneMaxConcurrent',draft.settings.sceneMaxConcurrent,1,1000,4) : ''}
+            ${integer('settings.shadeDelayMinutes','shadeDelayMinutes',draft.settings.shadeDelayMinutes,0,1440,15)}
           </div>
         </section>
         <section class="panel">${title('entities','inputs')}
@@ -59,17 +101,18 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
         </section>
         <section class="panel">
           <div class="zone-head">${title('zones','overview')}${action('addZone','addZone','add')}</div>
-          <div class="editor-zones">${draft.zones.map(zoneEditor).join('')}</div>
-        </section>
-        <div class="panel editor-footer">
-          <p class="muted">${escape(t('savePauses'))}</p>
-          <div class="actions">
-            ${action('reset','resetEdits','history')}
-            <button type="submit">${icon('save')}${escape(t('saveConfig'))}</button>
-          </div>
-        </div>
-      </fieldset>
-    </form>`
+          <div class="editor-zones">${draft.zones.map((zone,index) => `<details class="editor-zone" data-editor-zone="${index}" ${expanded.has(zone) ? 'open' : ''}>
+            <summary>${escape(zone.name || t('zone') + ' ' + (index+1))}</summary>
+            ${zoneEditor(zone,index)}
+          </details>`).join('')}</div>
+        </section>`}
+        </fieldset>
+      </form>`
+    }
+    detailZones = new WeakMap()
+    for (const details of root.querySelectorAll('details[data-editor-zone]')) {
+      detailZones.set(details,draft.zones[Number(details.dataset.editorZone)])
+    }
     updateButtons()
     repaintPreviews()
     if (focus) root.querySelector(focus)?.focus()
@@ -77,13 +120,15 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
 
   function zoneEditor(zone,index) {
     const path = 'zones.' + index
-    return `<section class="editor-zone">
+    return `<section class="editor-zone-fields">
       <div class="zone-head"><h3>${icon('overview')}${escape(t('zone'))} ${index + 1}</h3>
-        ${draft.zones.length > 1 ? action('remove','removeZone','trash',path) : ''}</div>
+        ${mode === 'bulk' && draft.zones.length > 1 ? action('remove','removeZone','trash',path) : ''}</div>
       <div class="editor-grid">
         ${field(path + '.name','zoneName',zone.name,'required')}
         ${check(path + '.enabled','enabled',zone.enabled !== false)}
         ${check(path + '.isBedroom','isBedroom',zone.isBedroom)}
+        ${integer(path + '.bedroomDistance','bedroomDistance',zone.isBedroom ? 0 : zone.bedroomDistance,0,1000,1,zone.isBedroom ? 'disabled' : '')}
+        ${integer(path + '.shadeDelayMinutes','zoneShadeDelayMinutes',zone.shadeDelayMinutes,0,1440)}
         <label class="editor-field">${escape(t('zoneLogging'))}
           <select data-path="${path}.logging">
             ${[['','inheritLogging'],['true','enabled'],['false','disabled']].map(([value,label]) =>
@@ -120,6 +165,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             ${field(key + '.name','blindName',blind.name,'required')}
             ${field(key + '.entityId','entity',blind.entityId,'required pattern="cover[.][a-z0-9_]+" placeholder="cover.example"')}
             ${field(key + '.deviceType','deviceType',blind.deviceType)}
+            ${integer(key + '.travelSeconds','travelSeconds',blind.travelSeconds,1,3600,30)}
             ${choices(key + '.appearance','appearance',[['','appearance-auto'],...appearances.map(value => [value,'appearance-' + value])],blind.appearance ?? '')}
             ${choices(key + '.movement','movement',movements.map(value => [value,'movement-' + value]),blind.movement ?? 'top')}
             ${check(key + '.positionInversed','positionInversed',blind.positionInversed)}
@@ -137,7 +183,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
 
   function repaintPreviews(index) {
     if (!environment) return
-    const buttons = index === undefined ? root.querySelectorAll('[data-edit="map"]') :
+    const buttons = index === undefined ? root.querySelectorAll('[data-edit="map"],[data-edit="viewZoneMap"]') :
       root.querySelectorAll(`[data-edit="map"][data-item="zones.${index}"]`)
     for (const button of buttons) {
       paintPreview(button,draft.zones[Number(button.dataset.item.split('.')[1])],environment)
@@ -151,8 +197,10 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
   }
 
   function updateButtons() {
-    root.querySelector('[data-edit="reset"]').disabled = !dirty
-    root.querySelector('[type="submit"]').disabled = Boolean(saved) && !dirty
+    const resetButton = root.querySelector('[data-edit="reset"]')
+    const submit = root.querySelector('[type="submit"]')
+    if (resetButton) resetButton.disabled = !dirty
+    if (submit) submit.disabled = Boolean(saved) && !dirty
   }
 
   root.addEventListener('input',event => {
@@ -174,6 +222,10 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     if (value === '') delete parent[key]
     else parent[key] = value
     dirty = true
+    if (key === 'sceneGrouping' || key === 'isBedroom') {
+      render(`[data-path="${path}"]`)
+      return
+    }
     updateButtons()
     if (key === 'icon' && path.includes('.manualPreset.')) {
       const preview = root.querySelector(`[data-preset-icon="${path.split('.manualPreset.')[0]}"]`)
@@ -187,13 +239,42 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     }
   })
 
+  function start(next,zone) {
+    mode = next
+    draft = next === 'zone' ? {zones:[structuredClone(zone ?? blankZone())]} : structuredClone(saved ?? blankConfig())
+    dirty = next === 'zone' && zone === undefined
+  }
+
+  function mayDiscard() {
+    return !dirty || confirm(t('discardConfigurationDraft'))
+  }
+
+  root.addEventListener('invalid',event => {
+    const details = event.target.closest('details[data-editor-zone]')
+    if (details) details.open = true
+  },true)
+
   root.addEventListener('click',event => {
     const control = event.target.closest('[data-edit]')
     if (!control || locked) return
     const {edit,item} = control.dataset
     let focus
+    if (edit === 'list' || edit === 'bulk') {
+      if (!mayDiscard()) return
+      start(edit)
+      render(edit === 'list' ? '[data-edit="addZone"]' : '[data-path="settings.minTemp"]')
+      return
+    }
+    if (edit === 'editZone' || (edit === 'addZone' && mode === 'list')) {
+      const zone = edit === 'editZone' ? draft.zones[Number(item.split('.')[1])] : undefined
+      start('zone',zone)
+      render('[data-path="zones.0.name"]')
+      return
+    }
     if (edit === 'addZone') {
-      draft.zones.push(blankZone())
+      const zone = blankZone()
+      draft.zones.push(zone)
+      expanded.add(zone)
       focus = `[data-path="zones.${draft.zones.length - 1}.name"]`
     } else if (edit === 'addBlind') {
       const [zones,index] = locate(item)
@@ -204,19 +285,25 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       const [items,index] = locate(item)
       items.splice(Number(index),1)
       focus = item.includes('.blinds.') ? `[data-edit="addBlind"][data-item="${item.split('.blinds.')[0]}"]` : '[data-edit="addZone"]'
-    } else if (edit === 'map') {
+    } else if (edit === 'map' || edit === 'viewZoneMap') {
       const [zones,index] = locate(item)
       const zone = zones[index]
-      openMap(zone.name || t('zone'),zone,map => {
+      openMap(zone.name || t('zone'),zone,edit === 'viewZoneMap' ? undefined : map => {
         zone.solarMap = map
         dirty = true
         render(`[data-edit="map"][data-item="${item}"]`)
       })
       return
     } else if (edit === 'reset') {
-      draft = structuredClone(saved ?? blankConfig())
-      dirty = false
-      render('[data-path="settings.minTemp"]')
+      if (mode === 'zone') {
+        const id = draft.zones[0].id
+        const original = saved?.zones.find(zone => id !== undefined && String(zone.id) === String(id))
+        start(original ? 'zone' : id === undefined ? 'zone' : 'list',original)
+        render('[data-path="zones.0.name"]')
+      } else {
+        start('bulk')
+        render('[data-path="settings.minTemp"]')
+      }
       return
     }
     dirty = true
@@ -226,6 +313,10 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
   root.addEventListener('submit',async event => {
     event.preventDefault()
     if (locked) return
+    if (mode === 'zone') {
+      await save(structuredClone(draft.zones[0]),true)
+      return
+    }
     const config = structuredClone(draft)
     const used = new Set(config.zones.flatMap(zone => zone.id === undefined ? [] : [String(zone.id)]))
     let nextId = 1
@@ -241,6 +332,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     saved = undefined
     draft = undefined
     dirty = false
+    mode = 'list'
   }
 
   return {
@@ -248,8 +340,16 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     reset,
     applyPreparedPhoto(zoneId,windowIndex,image) {
       if (!draft || locked) return false
-      const zone = draft.zones.find(zone => zone.id !== undefined && String(zone.id) === zoneId)
-      if (!zone) return false
+      const current = draft.zones.find(zone => zone.id !== undefined && String(zone.id) === zoneId)
+      const selected = current ?? saved?.zones.find(zone => String(zone.id) === zoneId)
+      if (!selected || (mode === 'bulk' && !current) || (windowIndex >= 0 && !selected.solarMap?.windows[windowIndex]) ||
+          (windowIndex === -1 && selected.solarMap?.windows.length >= 12)) return false
+      if (mode === 'list' || (mode === 'zone' && !current)) {
+        if (!mayDiscard()) return false
+        start('zone',selected)
+      }
+      const zone = mode === 'zone' ? draft.zones[0] : selected
+      if (mode === 'bulk') expanded.add(zone)
       const map = zone.solarMap ?? {enabled:false,windows:[]}
       const background = { image, projection:'circle', rotation:0, crop:{x:.5,y:.5,zoom:1} }
       if (windowIndex === -1) {
@@ -271,9 +371,18 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       const environmentChanged = environmentKey !== nextKey
       environmentKey = nextKey
       const changed = !same(saved,config)
-      if (!draft || (changed && !dirty)) {
-        draft = structuredClone(config ?? blankConfig())
-        saved = config
+      saved = config
+      if (!draft) {
+        start(config ? 'list' : 'bulk')
+        locked = busy
+        locale = language
+        render()
+      } else if (changed && !dirty) {
+        if (mode === 'zone') {
+          const id = draft.zones[0].id
+          const zone = config?.zones.find(zone => String(zone.id) === String(id))
+          start(zone ? 'zone' : config ? 'list' : 'bulk',zone)
+        } else start(config ? mode : 'bulk')
         locked = busy
         locale = language
         render()

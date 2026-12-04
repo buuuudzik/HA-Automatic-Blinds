@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {once} from 'node:events'
 import {createRuntime} from '../runtime.mjs'
 import {createApp} from '../server.mjs'
+import {sceneGroups} from '../scene-movement.mjs'
 
 const config = JSON.parse(readFileSync(new URL('../../examples/basic.json',import.meta.url)))
 const {entities} = config
@@ -57,6 +58,30 @@ function fixture(t) {
     reject:() => {reject = true},onCall:callback => {onCall = callback},
   }
 }
+
+test('journals retain at most 1000 entries newer than 30 days on startup and as time passes',async t => {
+  const temp = mkdtempSync(join(tmpdir(),'automatic-blinds-journals-'))
+  const file = join(temp,'data.json')
+  const day = 24 * 60 * 60 * 1000
+  let clock = at
+  const entries = Array.from({length:1005},(_,index) => ({at:new Date(at-index*1000).toISOString(),index}))
+  entries.splice(8,0,{at:new Date(at-31*day).toISOString(),index:'expired'})
+  writeFileSync(file,JSON.stringify({runs:entries,history:entries,logs:entries,manualMoves:{}}))
+  const runtime = createRuntime({ha:{connect:() => () => {}},file,now:() => clock,consoleLog:() => {}})
+  t.after(async () => {await runtime.stop();rmSync(temp,{recursive:true,force:true})})
+  const status = runtime.status()
+  const persisted = JSON.parse(readFileSync(file,'utf8'))
+  for (const key of ['runs','history','logs']) {
+    assert.equal(status[key].length,1000)
+    assert.equal(status[key].at(-1).index,999)
+    assert.deepEqual(persisted[key],status[key])
+  }
+  await runtime.arm(false)
+  assert.equal(runtime.status().logs.length,1000)
+  assert.equal(runtime.status().logs.at(-1).index,998)
+  clock += 30*day
+  for (const key of ['runs','history','logs']) assert.deepEqual(runtime.status()[key],[])
+})
 
 test('import previews solar correction and arming sends the inverted position',async t => {
   const {runtime,calls,snapshot,start,setTime} = fixture(t)
@@ -121,8 +146,8 @@ test('failed service calls are logged and do not clear a later manual lock',asyn
   assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
 })
 
-test('ingress serves the panel and accepts a configuration import',async t => {
-  const {runtime} = fixture(t)
+test('ingress saves configuration without changing control state and pauses on import',async t => {
+  const {runtime,start} = fixture(t)
   const server = createApp(runtime,{ingress:'127.0.0.1'})
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
@@ -141,6 +166,162 @@ test('ingress serves the panel and accepts a configuration import',async t => {
   const status = await response.json()
   assert.deepEqual(status.config,config)
   assert.equal(status.armed,false)
+  const edit = structuredClone(config)
+  edit.zones[0].name = 'Renamed zone'
+  const write = (method,value) => fetch(base + '/api/config',{
+    method,headers:{'Content-Type':'application/json'},body:JSON.stringify(value),
+  })
+  assert.equal((await write('PUT',edit)).status,200)
+  assert.equal(runtime.status().armed,false)
+  await runtime.arm(true)
+  assert.equal((await write('PUT',{})).status,400)
+  const updated = structuredClone(edit)
+  updated.settings.minTemp = 23
+  assert.equal((await write('PUT',updated)).status,200)
+  assert.equal(runtime.status().armed,true)
+  assert.deepEqual(runtime.configuration().config,updated)
+  const restarted = start()
+  t.after(() => restarted.stop())
+  assert.equal(restarted.status().armed,true)
+  assert.deepEqual(restarted.configuration().config,updated)
+  assert.equal((await write('POST',config)).status,200)
+  assert.equal(runtime.status().armed,false)
+})
+
+test('saving a zone adds or replaces only that zone and preserves current automation state',async t => {
+  const {runtime} = fixture(t)
+  await runtime.import(config)
+  await runtime.arm(true)
+  const original = runtime.configuration().config
+  const existing = original.zones[0]
+  await runtime.saveZone({name:'Future room',blinds:[]})
+  let saved = runtime.configuration().config
+  const added = saved.zones[1]
+  assert.deepEqual(saved.zones[0],existing)
+  assert.equal(added.name,'Future room')
+  assert.notEqual(String(added.id),String(existing.id))
+  await runtime.saveConfiguration({...saved,settings:{...saved.settings,minTemp:19}})
+  await runtime.saveZone({...added,name:'New name'})
+  saved = runtime.configuration().config
+  assert.equal(saved.settings.minTemp,19)
+  assert.deepEqual(saved.zones,[existing,{...added,name:'New name'}])
+  assert.equal(runtime.status().armed,true)
+  await assert.rejects(runtime.saveZone({id:'missing',name:'Invalid',blinds:[]}),/Unknown zone/)
+  assert.deepEqual(runtime.configuration().config,saved)
+})
+
+test('scene grouping reverses distance and supports limited, bedroom and all-at-once modes',() => {
+  const blinds = [2,0,4,1,3].map(distance => ({distance}))
+  const groups = (scene,settings) => sceneGroups(blinds,scene,settings).map(group => group.map(blind => blind.distance))
+  assert.deepEqual(groups('day',{}),[[4,3,2,1],[0]])
+  assert.deepEqual(groups('night',{sceneMaxConcurrent:2}),[[0,1],[2,3],[4]])
+  assert.deepEqual(groups('day',{sceneGrouping:'bedroom'}),[[4,3,2,1],[0]])
+  assert.deepEqual(groups('night',{sceneGrouping:'bedroom'}),[[0],[1,2,3,4]])
+  assert.deepEqual(groups('day',{sceneGrouping:'all'}),[[4,3,2,1,0]])
+})
+
+test('day batches wait for the slowest blind and shading waits separately per zone across a restart',async t => {
+  const {runtime,calls,snapshot,sceneChange,setTime,start} = fixture(t)
+  const input = structuredClone(config)
+  Object.assign(input.settings,{sceneMaxConcurrent:2,sunCorrectionOnlyAtQuarterHours:false})
+  const near = input.zones[0]
+  Object.assign(near,{bedroomDistance:1,shadeDelayMinutes:0})
+  near.blinds[0].travelSeconds = 4
+  const group = (id,distance,seconds) => ({
+    ...near,id,bedroomDistance:distance,shadeDelayMinutes:undefined,
+    blinds:seconds.map((travelSeconds,index) => ({
+      ...near.blinds[0],name:id+index,entityId:`cover.${id}_${index}`,travelSeconds,
+    })),
+  })
+  input.zones.push(group('far',4,[8,undefined]),group('middle',2,[4,6]))
+  const others = position => input.zones.slice(1).flatMap(zone => zone.blinds.map(blind =>
+    state(blind.entityId,position ? 'open' : 'closed',{current_position:position})))
+  const targets = () => calls.map(call => call.target.entity_id)
+  snapshot({scene:'off',position:0,extra:others(0)})
+  await runtime.import(input)
+  await runtime.arm(true)
+  sceneChange('off','on')
+  await runtime.evaluate()
+  assert.deepEqual(targets(),['cover.far_0','cover.far_1'])
+  assert.equal(runtime.status().sceneQueue.remaining,3)
+  assert.equal(runtime.status().shadingHolds.find(hold => hold.zoneId === 'far').until,at+930_000)
+  assert.equal(runtime.status().shadingHolds.find(hold => hold.zoneId === 'living-room').until,undefined)
+
+  await runtime.stop()
+  const restarted = start()
+  t.after(() => restarted.stop())
+  setTime(at+29_999)
+  snapshot({scene:'on',sceneUpdated:at,position:0,extra:others(0)})
+  await restarted.evaluate()
+  assert.equal(calls.length,2)
+  setTime(at+30_000)
+  await restarted.evaluate()
+  assert.deepEqual(targets(),['cover.far_0','cover.far_1','cover.middle_0','cover.middle_1'])
+  setTime(at+35_999)
+  await restarted.evaluate()
+  assert.equal(calls.length,4)
+  setTime(at+36_000)
+  await restarted.evaluate()
+  assert.equal(targets().at(-1),cover)
+  assert.equal(restarted.status().shadingHolds.find(hold => hold.zoneId === 'living-room').until,at+40_000)
+
+  setTime(at+39_999)
+  snapshot({scene:'on',sceneUpdated:at,position:100,extra:others(100)})
+  await restarted.evaluate()
+  assert.equal(calls.length,5)
+  setTime(at+40_000)
+  await restarted.evaluate()
+  assert.equal(calls.length,6)
+  assert.equal(targets().at(-1),cover)
+  setTime(at+929_999)
+  await restarted.evaluate()
+  assert.equal(targets().filter(id => id.startsWith('cover.far')).length,2)
+  setTime(at+930_000)
+  await restarted.evaluate()
+  assert.equal(targets().filter(id => id.startsWith('cover.far')).length,4)
+  assert.equal(targets().filter(id => id.startsWith('cover.middle')).length,2)
+})
+
+test('night scene starts with the bedroom and automatically releases the next group',async t => {
+  const temp = mkdtempSync(join(tmpdir(),'automatic-blinds-scene-timer-'))
+  const start = Date.now()
+  const evening = Date.parse('2026-07-12T19:15:00Z')
+  const now = () => evening+Date.now()-start
+  const input = structuredClone(config)
+  input.settings.sceneGrouping = 'bedroom'
+  input.zones[0].bedroomDistance = 3
+  const bedroom = 'cover.bedroom_window'
+  input.zones.push({id:'bedroom',name:'Bedroom',isBedroom:true,blinds:[
+    {name:'Window',entityId:bedroom,travelSeconds:1,positionInversed:true},
+  ]})
+  const movements = []
+  let listeners
+  let completed
+  const secondGroup = new Promise(resolve => {completed = resolve})
+  const ha = {connect(next) {listeners = next;return () => {}},call:async (_,payload) => {
+    movements.push({entity:payload.target.entity_id,at:now()})
+    if (movements.length === 2) completed()
+  }}
+  const runtime = createRuntime({ha,file:join(temp,'app.json'),now,consoleLog:() => {}})
+  t.after(async () => {await runtime.stop();rmSync(temp,{recursive:true,force:true})})
+  listeners.snapshot([
+    state(entities.dayNightScene,'on'),state(entities.enabledStatus,'on'),
+    state(cover,'open',{current_position:100}),state(bedroom,'open',{current_position:100}),
+  ],'Europe/Warsaw')
+  await runtime.import(input)
+  await runtime.arm(true)
+  listeners.event({data:{entity_id:entities.dayNightScene,old_state:state(entities.dayNightScene,'on'),
+    new_state:state(entities.dayNightScene,'off',{},now())}})
+  await runtime.evaluate()
+  assert.deepEqual(movements.map(movement => movement.entity),[bedroom])
+  let timeout
+  try {
+    await Promise.race([secondGroup,new Promise((_,reject) => {
+      timeout = setTimeout(() => reject(new Error('Next scene group did not start')),3000)
+    })])
+    assert.deepEqual(movements.map(movement => movement.entity),[bedroom,cover])
+    assert.ok(movements[1].at-movements[0].at >= 1000)
+  } finally {clearTimeout(timeout)}
 })
 
 test('zone and global locks gate independent day, night and shading actions',async t => {
@@ -150,7 +331,7 @@ test('zone and global locks gate independent day, night and shading actions',asy
     ...multiple.zones[0],id:'second',name:'Second',
     blinds:[{name:'Second',entityId:'cover.second_window'}],
   })
-  snapshot({scene:'off',position:0})
+  snapshot({scene:'off',position:0,extra:[state('cover.second_window','closed',{current_position:100})]})
   await runtime.import(multiple)
   await runtime.arm(true)
 

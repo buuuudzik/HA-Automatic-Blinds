@@ -186,6 +186,38 @@ function drawSun(g,sun,radius,width) {
   g.stroke()
 }
 
+function drawMiniSun(g,sun) {
+  if (!Number.isFinite(sun?.azimuth) || !Number.isFinite(sun?.elevation) || sun.elevation > 90) return
+  const belowHorizon = sun.elevation < 0
+  // Leave room for the rays so the marker stays readable at the rim.
+  const [x,y] = point(sun.azimuth,Math.max(sun.elevation,9))
+  g.save()
+  g.beginPath()
+  g.arc(x,y,23,0,Math.PI*2)
+  g.fillStyle = '#142322d9'
+  g.fill()
+  g.beginPath()
+  g.arc(x,y,10,0,Math.PI*2)
+  g.strokeStyle = belowHorizon ? '#eed9a3' : '#ffe46a'
+  g.lineWidth = 4
+  if (belowHorizon) g.setLineDash([6,4])
+  else {
+    g.fillStyle = '#ffe46a'
+    g.fill()
+  }
+  g.stroke()
+  if (!belowHorizon) {
+    g.beginPath()
+    for (let angle = 0; angle < 360; angle += 45) {
+      const cos = Math.cos(angle*RAD), sin = Math.sin(angle*RAD)
+      g.moveTo(x+15*cos,y+15*sin)
+      g.lineTo(x+21*cos,y+21*sin)
+    }
+    g.stroke()
+  }
+  g.restore()
+}
+
 function drawCompass(g,color,compact = false) {
   g.lineWidth = compact ? 5 : 2
   g.strokeStyle = '#789690'
@@ -250,9 +282,9 @@ export function drawZonePreview(node,zone,environment) {
     drawMask(g,mask)
     drawRange(g,range,solarMap?.enabled,true)
     if (path) drawPath(g,path,7)
-    drawSun(g,environment.sun,17,5)
     g.restore()
     drawCompass(g,'#fff',true)
+    drawMiniSun(g,environment.sun)
   }
 
   paint()

@@ -1,6 +1,7 @@
 export type BlindConfig = {
   name: string;
   entityId: string;
+  travelSeconds?: number;
   deviceType?: "aqara" | "ble" | string;
   // true: pozycja urządzenia 100 = otwarte, 0 = zamknięte
   positionInversed?: boolean;
@@ -21,6 +22,8 @@ export type BlindsZone = {
   id: number | string;
   name: string;
   enabled?: boolean;
+  bedroomDistance?: number;
+  shadeDelayMinutes?: number;
   isBedroom?: boolean; // w dzień rolety nie otwierają się automatycznie
   logging?: boolean;
   sunConfig?: SunConfig;
@@ -40,6 +43,9 @@ export type BlindsEntities = {
 };
 
 export type BlindsSettings = {
+  sceneGrouping?: "limited" | "bedroom" | "all";
+  sceneMaxConcurrent?: number;
+  shadeDelayMinutes?: number;
   logging?: boolean; // loguje decyzje skryptu (można nadpisać w strefie)
   // true: korekta słońcem tylko o :00, :15, :30, :45 (domyślnie true); false: co minutę
   sunCorrectionOnlyAtQuarterHours?: boolean;

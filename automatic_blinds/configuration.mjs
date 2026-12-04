@@ -17,6 +17,7 @@ const optionalFlags = (value, keys) => keys.every(key => value[key] === undefine
 
 const maskPattern = new RegExp('^[0-3]{' + CELLS + '}$')
 const within = (value,min,max) => Number.isFinite(value) && value >= min && value <= max
+const optionalInteger = (value,min,max) => value === undefined || (Number.isInteger(value) && within(value,min,max))
 
 function validWindow(window) {
   return object(window) && name(window.name) && typeof window.mask === 'string' && window.mask.length === CELLS && maskPattern.test(window.mask) &&
@@ -39,14 +40,17 @@ export function validateConfig(config) {
     if (!entity(id, domain) || used.has(id)) throw new Error('Invalid or duplicate entity: ' + key)
     used.add(id)
   }
-  if (!optionalFlags(settings, flags) || (settings.minTemp !== undefined && !Number.isFinite(settings.minTemp))) {
+  if (!optionalFlags(settings, flags) || (settings.minTemp !== undefined && !Number.isFinite(settings.minTemp)) ||
+      (settings.sceneGrouping !== undefined && !['limited','bedroom','all'].includes(settings.sceneGrouping)) ||
+      !optionalInteger(settings.sceneMaxConcurrent,1,1000) || !optionalInteger(settings.shadeDelayMinutes,0,1440)) {
     throw new Error('Invalid automation settings.')
   }
   const zoneIds = new Set()
   for (const [index, zone] of zones.entries()) {
     if (!object(zone) || !name(zone.name) || !(name(zone.id) || Number.isFinite(zone.id)) ||
         zoneIds.has(String(zone.id)) || !optionalFlags(zone, ['enabled', 'isBedroom', 'logging']) ||
-        !Array.isArray(zone.blinds)) {
+        !Array.isArray(zone.blinds) || !optionalInteger(zone.bedroomDistance,0,1000) ||
+        !optionalInteger(zone.shadeDelayMinutes,0,1440)) {
       throw new Error('Invalid zone #' + (index + 1))
     }
     zoneIds.add(String(zone.id))
@@ -70,6 +74,7 @@ export function validateConfig(config) {
     for (const blind of zone.blinds) {
       if (!object(blind) || !name(blind.name) || !entity(blind.entityId, 'cover') || used.has(blind.entityId) ||
           !optionalFlags(blind, ['positionInversed', 'hasDayNightStripes']) ||
+          !optionalInteger(blind.travelSeconds,1,3600) ||
           (blind.appearance !== undefined && !appearances.includes(blind.appearance)) ||
           (blind.movement !== undefined && !movements.includes(blind.movement))) {
         throw new Error('Invalid or duplicate blind in zone: ' + zone.name)

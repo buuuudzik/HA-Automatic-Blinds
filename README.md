@@ -48,9 +48,17 @@ Use **Overview** to control automation, the day scene, the night scene and solar
 
 Choose **Service**, **Cleaning** or **Other**, then **4 h**, **8 h** or **1 d** to pause all automatic actions in that scope. The panel shows the time remaining, the end time and elapsed progress. Use **End pause** to lift it early. The countdown and permanent switches survive a restart. Automation resumes on the normal schedule after a pause. The app does not replay scene actions skipped during the pause.
 
+## Stagger day and night scenes
+
+Set each zone’s distance from the bedroom in rooms (B0 for the bedroom, then B1, B2, and so on). The day scene starts with the farthest participating blinds. The night scene starts with the nearest. The existing **Bedroom** setting keeps that zone out of the day scene.
+
+In **Edit full configuration**, choose a limit (four blinds at a time by default), two groups (**Bedroom and other rooms**), or **All at once**. For staggered scenes, the next group starts after the longest configured travel time in the previous group. Each blind defaults to 30 seconds.
+
+Solar shading waits 15 minutes by default after the estimated end of the last day-scene movement in each zone. Change the default globally or override it per zone. The regular solar correction schedule still determines the first eligible check after the delay.
+
 ## Set up a zone before installing blinds
 
-New zones start without blinds. In **Configuration**, name and save the zone to prepare its sun map before installation. Use **Add blind** for each cover when you are ready.
+New zones start without blinds. In **Configuration**, choose **Add zone** or **Edit zone** to open a form for just that zone. Save from the toolbar above the form. Use **Edit full configuration** to adjust global settings or work across several zones. Zone sections start collapsed in that form. Saving edits preserves the current automation state. Use **Add blind** for each cover when you are ready. Zone minimaps mark the current Sun. A dashed marker at the rim shows its direction below the horizon.
 
 ## Prepare 360° photos
 
@@ -104,7 +112,7 @@ In **Configuration**, choose the appearance and closing direction for each blind
 
 ## Diagnostics
 
-**Overview** shows Home Assistant inputs, the latest evaluation and each blind’s live position, target and reason. **Control history** records previews and requests with service results. *Accepted by Home Assistant* confirms the service call succeeded. Use the live position to verify physical movement. **Logs** shows connection events, imports, service errors and optional detailed decisions. Service and connection logs also appear in Supervisor.
+**Overview** shows Home Assistant inputs, the latest evaluation and each blind’s live position, target and reason. **Control history** records previews and requests with service results. *Accepted by Home Assistant* confirms the service call succeeded. Use the live position to verify physical movement. **Logs** shows connection events, imports, service errors and optional detailed decisions. The app retains up to 1,000 entries per view for 30 days. Recent checks, control history, and logs show 25 entries per page and can be filtered by words or a date range. Date filters use the Home Assistant time zone. Service and connection logs also appear in Supervisor.
 
 Configuration, control state and diagnostics are stored in the app’s persistent data directory. The app retains up to 1,440 evaluations, 1,000 control records and 1,000 log entries. The overview lists the last 200 evaluations.
 

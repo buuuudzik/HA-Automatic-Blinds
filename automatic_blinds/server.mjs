@@ -80,8 +80,14 @@ export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassist
         pendingSetup = work.catch(() => {})
         return json(response,200,await work)
       }
-      if (request.method === 'POST' && path === 'api/config') {
-        await runtime.import(await body(request))
+      if (path === 'api/config' && ['POST','PUT'].includes(request.method)) {
+        const configuration = await body(request)
+        if (request.method === 'PUT') await runtime.saveConfiguration(configuration)
+        else await runtime.import(configuration)
+        return json(response,200,{ok:true})
+      }
+      if (request.method === 'PUT' && path === 'api/config/zone') {
+        await runtime.saveZone(await body(request))
         return json(response,200,{ok:true})
       }
       if (request.method === 'POST' && path === 'api/resume-night-blind') {

@@ -82,6 +82,10 @@ th { position: sticky; top: 0; background: var(--surface); color: var(--muted); 
 td:first-child { white-space: nowrap; }
 
 
+.journal-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: .55rem; margin-block: .6rem; }
+.journal-pages { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .7rem; margin-top: .6rem; }
+.journal-pages span { color: var(--muted); font-size: .86rem; }
+
 .backup-drop {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .65rem;
   padding: .7rem; margin-top: .75rem; min-height: 64px; min-width: 0;
@@ -114,9 +118,15 @@ td:first-child { white-space: nowrap; }
 .editor-blind { background: var(--surface); }
 .editor-solar { margin: .65rem 0; }
 .editor-blind > button { margin-top: .5rem; }
-.editor-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; }
-.editor-footer .actions { margin: 0; }
-.editor-footer button[type="submit"]:not(:disabled) { background: var(--tint); color: var(--accent); }
+.editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem;
+  position: sticky; top: var(--app-header-height,0); z-index: 1; }
+.editor-toolbar .actions, .zone-head > .actions { margin: 0; }
+.editor-toolbar button[type="submit"]:not(:disabled) { background: var(--tint); color: var(--accent); }
+.editor-zone-fields { display: grid; gap: .65rem; }
+details.editor-zone > .editor-zone-fields { margin-top: .75rem; }
+.zone-list-entry { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.zone-list-entry h3 { flex: 1 1 9rem; }
+.zone-list-entry .zone-preview { margin: 0; }
 
 .zone-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .editor-zone .zone-head .actions, .solar-tools .actions { margin: 0; }

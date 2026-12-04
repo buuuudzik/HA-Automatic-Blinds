@@ -31,7 +31,9 @@ function panelLanguage() {
 
 let language = panelLanguage()
 let tab = 'overview'
-let filter = 'all'
+const JOURNAL_PAGE_SIZE = 25
+const journals = Object.fromEntries(['runs','history','logs'].map(key =>
+  [key,{page:0,query:'',from:'',to:'',status:'all'}]))
 let data
 let busy = false
 let readingFile = false
@@ -52,6 +54,10 @@ const heading = (key, symbol = key) => `<h2>${icon(symbol)}${escape(t(key))}</h2
 const card = (key,value,symbol = key) => `<article class="metric"><span>${icon(symbol)}${escape(t(key))}</span><strong>${escape(value)}</strong></article>`
 const empty = key => `<p class="muted">${escape(t(key))}</p>`
 const editorRoot = document.querySelector('#config-editor')
+const header = document.querySelector('.top')
+new ResizeObserver(() => {
+  editorRoot.style.setProperty('--app-header-height',header.offsetHeight+'px')
+}).observe(header)
 const widgets = createWidgetSetup(document.querySelector('#widgets'),{t,escape,icon,notify:message})
 const mapDialog = document.querySelector('#solar-map')
 const mapEditor = createSolarMap(mapDialog,{t,escape,icon})
@@ -94,8 +100,8 @@ const editor = createConfigEditor(editorRoot,{
   openMap(name,zone,onApply) {
     mapEditor.open({name,map:zone.solarMap,range:zone.sunConfig,onApply,environment:mapEnvironment()})
   },
-  async save(config) {
-    const saved = await mutate('config',config,'configurationSaved')
+  async save(value,isZone) {
+    const saved = await mutate(isZone ? 'config/zone' : 'config',value,isZone ? 'zoneSaved' : 'configurationSaved','PUT')
     if (saved) {
       editor.reset()
       render()
@@ -224,7 +230,9 @@ function overview() {
   const weather = data.inputs[data.config.entities.weather]?.state
   const livePositions = new Map(data.positions.map(blind => [blind.entityId,blind.position]))
   const byEntity = new Map((summary?.zones ?? []).flatMap(zone => zone.blinds).map(blind => [blind.entityId,blind]))
+  const holds = new Map(data.shadingHolds?.map(hold => [hold.zoneId,hold]))
   const zones = data.config.zones.map((zone,index) => {
+    const shadeHold = holds.get(String(zone.id))
     const decision = summary?.zones[index]
     const rows = zone.blinds.map(blind => {
       const current = livePositions.get(blind.entityId)
@@ -255,6 +263,9 @@ function overview() {
       ${!zone.blinds.length ? pill('zoneNoBlinds') : zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
       ${zonePreview(zone,`data-action="view-map" data-zone="${index}"`)}
       ${zone.blinds.length && decision?.reason ? `<p class="muted">${escape(t(decision.reason))}</p>` : ''}
+      ${shadeHold ? `<p class="muted">${icon('clock')}${shadeHold.until ?
+        `${escape(t('shadeNotBefore'))} <time datetime="${new Date(shadeHold.until).toISOString()}">${escape(date(shadeHold.until))}</time>` :
+        escape(t('Waiting for the day scene to finish'))}</p>` : ''}
       ${zone.blinds.length && decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
       ${zone.blinds.length ? `<div class="zone-movement" role="group" aria-label="${escape(t('widgetAllBlinds'))}">
         ${[['open',t('openAll'),'play'],['close',t('closeAll'),'close'],
@@ -275,32 +286,95 @@ function overview() {
     ${card('weather',weather ?? '—')}</div>
     <section class="panel">${heading('latest','overview')}${summary ? `<div class="decision"><strong>${escape(t(summary.result))}</strong>
     <span>${escape(date(summary.at))} · ${escape(t(summary.trigger))} · ${escape(t(summary.armed ? 'active' : 'preview'))}</span></div>
-    ${summary.blockedTransition ? `<p class="muted">${escape(summary.blockedTransition)}</p>` : ''}` : empty('noRuns')}</section>
+    ${summary.blockedTransition ? `<p class="muted">${escape(summary.blockedTransition)}</p>` : ''}` : empty('noRuns')}
+    ${data.sceneQueue?.remaining ? `<p class="muted">${icon('clock')}${escape(t('sceneQueue').replace('{scene}',t(data.sceneQueue.scene))
+      .replace('{count}',data.sceneQueue.remaining))}${data.armed && data.connected ?
+      ` · ${escape(t('sceneNextGroup'))} <time datetime="${escape(data.sceneQueue.nextAt)}">${escape(date(data.sceneQueue.nextAt))}</time>` : ''}</p>` : ''}</section>
     <div class="zones">${zones}</div>
     <details class="panel" id="checks"><summary>${icon('clock')}${escape(t('runs'))}</summary>
-    ${table(['at','trigger','scene','result'], data.runs.map(run => [
-      escape(date(run.at)),escape(t(run.trigger)),escape(t(run.scene)),escape(t(run.result)),
-    ]),'noRuns')}</details>`
+    ${journal('runs')}</details>`
 }
 
-function history() {
-  const statuses = ['all','accepted','error','unknown','preview','pending']
-  const rows = data.history.filter(entry => filter === 'all' || entry.status === filter).map(entry => [
-    escape(date(entry.at)),escape(t(entry.trigger)),
+const journalColumns = {
+  runs:['at','trigger','scene','result'],
+  history:['at','trigger','entity','requested','result','reason'],
+  logs:['at','level','source','message'],
+}
+const journalEmpty = {runs:'noRuns',history:'noHistory',logs:'noLogs'}
+
+function journalWords(key,entry) {
+  if (key === 'runs') return [entry.trigger,t(entry.trigger),entry.scene,t(entry.scene),entry.result,t(entry.result)]
+  if (key === 'logs') return [entry.level,entry.source,entry.message]
+  return [entry.trigger,t(entry.trigger),entry.name,entry.entityId,entry.status,t(entry.status),entry.reason,entry.error]
+}
+
+function journalRow(key,entry) {
+  const at = escape(date(entry.at))
+  if (key === 'runs') return [at,escape(t(entry.trigger)),escape(t(entry.scene)),escape(t(entry.result))]
+  if (key === 'logs') return [at,escape(entry.level),escape(entry.source),escape(entry.message)]
+  return [
+    at,escape(t(entry.trigger)),
     `${entry.name ? `<strong>${escape(entry.name)}</strong><br>` : ''}<span class="entity">${escape(entry.entityId)}</span>`,
     entry.scene ? escape(t(entry.scene === 'on' ? 'day' : 'night')) : `${escape(percent(entry.previous))} → ${escape(percent(entry.target))}<br>
       <span class="muted">${escape(t('devicePosition'))} ${escape(percent(entry.position))}</span>`,
-    pill(entry.status, entry.status === 'accepted' ? 'teal' : entry.status === 'error' || entry.status === 'unknown' ? 'amber' : ''),
+    pill(entry.status,entry.status === 'accepted' ? 'teal' : ['error','unknown'].includes(entry.status) ? 'amber' : ''),
     [entry.reason,entry.error].filter(Boolean).map(escape).join('<br>'),
-  ])
-  return `<section class="panel"><div class="zone-head">${heading('history')}<label>${escape(t('filter'))}
-    <select id="filter">${statuses.map(key => `<option value="${key}" ${key === filter ? 'selected' : ''}>${escape(t(key))}</option>`).join('')}</select>
-    </label></div>${table(['at','trigger','entity','requested','result','reason'],rows,'noHistory')}</section>`
+  ]
+}
+
+function journalResults(key) {
+  const journal = journals[key]
+  const words = journal.query.toLocaleLowerCase(language).trim().split(/\s+/).filter(Boolean)
+  const dayFormat = journal.from || journal.to ? new Intl.DateTimeFormat('sv-SE',{
+    timeZone:data.timeZone,year:'numeric',month:'2-digit',day:'2-digit',
+  }) : undefined
+  const entries = data[key].filter(entry => {
+    if (journal.status !== 'all' && entry.status !== journal.status) return false
+    if (dayFormat) {
+      const day = dayFormat.format(new Date(entry.at))
+      if ((journal.from && day < journal.from) || (journal.to && day > journal.to)) return false
+    }
+    if (!words.length) return true
+    const text = journalWords(key,entry).join(' ').toLocaleLowerCase(language)
+    return words.every(word => text.includes(word))
+  })
+  const pages = Math.max(1,Math.ceil(entries.length / JOURNAL_PAGE_SIZE))
+  journal.page = Math.min(journal.page,pages-1)
+  const start = journal.page * JOURNAL_PAGE_SIZE
+  const rows = entries.slice(start,start+JOURNAL_PAGE_SIZE).map(entry => journalRow(key,entry))
+  const emptyKey = words.length || dayFormat || journal.status !== 'all' ? 'journalNoMatches' : journalEmpty[key]
+  return `${table(journalColumns[key],rows,emptyKey)}
+    <div class="journal-pages" role="group" aria-label="${escape(t('journalPagination'))}">
+      <button type="button" data-journal-page="-1" ${journal.page === 0 ? 'disabled' : ''}>${escape(t('journalPrevious'))}</button>
+      <span role="status">${escape(t('journalPageCount').replace('{page}',journal.page+1).replace('{pages}',pages).replace('{count}',entries.length))}</span>
+      <button type="button" data-journal-page="1" ${journal.page+1 >= pages ? 'disabled' : ''}>${escape(t('journalNext'))}</button>
+    </div>`
+}
+
+function journal(key) {
+  const {query,from,to,status} = journals[key]
+  const input = (field,label,type,value) => `<label class="editor-field">${escape(t(label))}
+    <input type="${type}" data-journal-field="${field}" value="${escape(value)}"></label>`
+  return `<div data-journal="${key}">
+    <div class="journal-filters">
+      ${input('query','journalSearch','search',query)}
+      ${input('from','journalFrom','date',from)}
+      ${input('to','journalTo','date',to)}
+      ${key === 'history' ? `<label class="editor-field">${escape(t('filter'))}
+        <select data-journal-field="status">${['all','accepted','error','unknown','preview','pending'].map(value =>
+          `<option value="${value}" ${value === status ? 'selected' : ''}>${escape(t(value))}</option>`).join('')}</select>
+      </label>` : ''}
+    </div>
+    <div data-journal-results>${journalResults(key)}</div>
+  </div>`
+}
+
+function history() {
+  return `<section class="panel">${heading('history')}${journal('history')}</section>`
 }
 
 function logs() {
-  return `<section class="panel">${heading('logs')}${table(['at','level','source','message'],data.logs.map(log =>
-    [escape(date(log.at)),escape(log.level),escape(log.source),escape(log.message)]),'noLogs')}</section>`
+  return `<section class="panel">${heading('logs')}${journal('logs')}</section>`
 }
 
 function render() {
@@ -365,7 +439,12 @@ function render() {
     control?.focus({preventScroll:true})
   }
   tickLocks()
-  if (focused?.id === 'filter') view.querySelector('#filter')?.focus({preventScroll:true})
+  const journalField = focused?.dataset.journalField
+  if (journalField) {
+    const current = view.querySelector(`[data-journal-field="${journalField}"]`)
+    current?.focus({preventScroll:true})
+    if (journalField === 'query') current?.setSelectionRange(focused.selectionStart,focused.selectionEnd)
+  }
   view.querySelectorAll('.table-wrap').forEach((table,index) => {
     if (scroll[index]) [table.scrollLeft,table.scrollTop] = scroll[index]
   })
@@ -402,12 +481,12 @@ async function refresh() {
   else render()
 }
 
-async function mutate(path, payload, success) {
+async function mutate(path, payload, success, method = 'POST') {
   busy = true
   render()
   try {
     const response = await fetch('./api/' + path,{
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+      method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     })
     const result = await response.json()
     if (!response.ok) throw new Error(result.error ?? 'HTTP ' + response.status)
@@ -415,7 +494,7 @@ async function mutate(path, payload, success) {
     try {
       await refresh()
     } catch (error) {
-      if (path === 'config') data = {...data, config:payload, armed:false}
+      if (path === 'config') data = {...data, config:payload, armed:method === 'PUT' && data.armed}
       message(notice.text + ' ' + error.message,true)
       return true
     }
@@ -446,6 +525,18 @@ languageSelect.addEventListener('change',() => {
   render()
 })
 view.addEventListener('click',event => {
+  const page = event.target.closest('[data-journal-page]')
+  if (page) {
+    const panel = page.closest('[data-journal]')
+    const key = panel.dataset.journal
+    const direction = Number(page.dataset.journalPage)
+    journals[key].page += direction
+    panel.querySelector('[data-journal-results]').innerHTML = journalResults(key)
+    const buttons = [...panel.querySelectorAll('[data-journal-page]:not(:disabled)')]
+    const next = buttons.find(button => Number(button.dataset.journalPage) === direction) ?? buttons[0]
+    next?.focus({preventScroll:true})
+    return
+  }
   const menu = event.target.closest('[data-lock-menu]')
   if (menu) {
     const scope = menu.closest('[data-lock-scope]').dataset.lockScope
@@ -519,14 +610,20 @@ async function importFiles(files) {
   }
 }
 
+view.addEventListener('input',event => {
+  const field = event.target.dataset.journalField
+  if (!field) return
+  const panel = event.target.closest('[data-journal]')
+  const key = panel.dataset.journal
+  journals[key][field] = event.target.value
+  journals[key].page = 0
+  panel.querySelector('[data-journal-results]').innerHTML = journalResults(key)
+})
+
 view.addEventListener('change',event => {
   if (event.target.hasAttribute('data-lock-reason')) {
     const scope = event.target.closest('[data-lock-scope]').dataset.lockScope
     pauseReasons.set(lockKey(scope === 'global' ? null : Number(scope)),event.target.value)
-  }
-  if (event.target.id === 'filter') {
-    filter = event.target.value
-    render()
   }
   if (event.target.id === 'config-file') {
     const files = Array.from(event.target.files)

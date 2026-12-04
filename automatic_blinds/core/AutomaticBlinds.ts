@@ -18,8 +18,6 @@ export const isSceneCommand = (command: Command): command is SceneCommand =>
   "topic" in command;
 
 const MINUTE_MS = 60 * 1000;
-// Po zmianie sceny sterowanie słońcem czeka, żeby nie nadpisać efektu sceny
-export const SCENE_GRACE_MS = 15 * MINUTE_MS;
 // Ręcznie przestawiona roleta nie jest regulowana słońcem przez ten czas
 export const MANUAL_LOCK_MS = 2 * 60 * MINUTE_MS;
 // Okno dopasowania ruchu do komendy, gdy integracja nie udostępnia kontekstu HA
@@ -97,6 +95,7 @@ export class AutomaticBlinds {
     private locks: ControlLocks = {},
     private manualMoves: Readonly<Record<string, number>> = {},
     private nightRetries: ReadonlySet<string> = new Set(),
+    private shadeHolds: ReadonlyMap<string, {until?: number}> = new Map(),
   ) {
     this.inputs = createInputs(states);
   }
@@ -405,16 +404,6 @@ export class AutomaticBlinds {
       };
     }
 
-    const now = this.now();
-    const sceneUpdated = this.inputs.getEntityLastUpdated(entities.dayNightScene);
-    if (sceneUpdated !== undefined && now - sceneUpdated < SCENE_GRACE_MS) {
-      const until = this.time(sceneUpdated + SCENE_GRACE_MS);
-      return {
-        result: `scene changed ${this.time(sceneUpdated)} - waiting ${SCENE_GRACE_MS / MINUTE_MS} min`,
-        reason: `scene changed at ${this.time(sceneUpdated)} - solar correction paused until ${until}`,
-      };
-    }
-
     const elevation = this.getSunValue("elevation");
     if (elevation === undefined || elevation < MIN_SUN_ELEVATION) {
       return {
@@ -469,7 +458,10 @@ export class AutomaticBlinds {
         return;
       }
 
-      const zoneGate = this.lockGate(this.locks.zones?.[index],"Zone","shade") ?? gate;
+      const hold = this.shadeHolds.get(String(zone.id));
+      const holdGate = hold ? {result:"waiting",reason:hold.until ?
+        "Waiting after the day scene" : "Waiting for the day scene to finish"} : undefined;
+      const zoneGate = this.lockGate(this.locks.zones?.[index],"Zone","shade") ?? holdGate ?? gate;
       const decision = this.shadeDecision(zone);
       zoneSummary.shade = decision.shade;
       zoneSummary.sunInWindow = decision.reason;
