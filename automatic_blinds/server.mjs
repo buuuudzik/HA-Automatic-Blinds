@@ -7,6 +7,7 @@ import {createRuntime} from './runtime.mjs'
 const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
+  ['config-editor.js', ['config-editor.js','text/javascript']],
   ['translations.js', ['translations.js','text/javascript']],
   ['style.css', ['style.css','text/css']],
 ])

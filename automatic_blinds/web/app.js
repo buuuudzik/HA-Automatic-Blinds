@@ -1,3 +1,4 @@
+import {createConfigEditor} from './config-editor.js'
 import {resolveLanguage, translations} from './translations.js'
 
 const view = document.querySelector('#view')
@@ -44,6 +45,18 @@ const button = (action, label, symbol, attributes = '') => `<button type="button
 const heading = (key, symbol = key) => `<h2>${icon(symbol)}${escape(t(key))}</h2>`
 const card = (key,value,symbol = key) => `<article class="metric"><span>${icon(symbol)}${escape(t(key))}</span><strong>${escape(value)}</strong></article>`
 const empty = key => `<p class="muted">${escape(t(key))}</p>`
+const editorRoot = document.querySelector('#config-editor')
+const editor = createConfigEditor(editorRoot,{
+  t,escape,icon,
+  async save(config) {
+    const saved = await mutate('config',config,'configurationSaved')
+    if (saved) {
+      editor.reset()
+      render()
+    }
+    return saved
+  },
+})
 
 function table(columns, rows, emptyKey) {
   if (!rows.length) return empty(emptyKey)
@@ -149,6 +162,8 @@ function render() {
   connection.title = data?.connectionError || t(connectionState)
   document.querySelector('#tabs').setAttribute('aria-label',t('views'))
   if (!data) return
+  editorRoot.hidden = tab !== 'configuration'
+  if (!editorRoot.hidden) editor.update(data.config,language,busy || readingFile)
   const dropZone = view.querySelector('#backup-drop')
   const focused = view.contains(document.activeElement) ? document.activeElement : null
   const checksOpen = view.querySelector('#checks')?.open
@@ -195,10 +210,18 @@ async function mutate(path, payload, success) {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     })
     if (!response.ok) throw new Error((await response.json()).error ?? 'HTTP ' + response.status)
-    await refresh()
+    try {
+      await refresh()
+    } catch (error) {
+      if (path === 'config') data = {...data, config:payload, armed:false}
+      message(t(success) + ' ' + error.message,true)
+      return true
+    }
     message(t(success))
+    return true
   } catch (error) {
     message(error.message,true)
+    return false
   } finally {
     busy = false
     render()
@@ -244,7 +267,8 @@ async function importFiles(files) {
   render()
   try {
     const value = JSON.parse((await file.text()).replace(/^\uFEFF/, ''))
-    await mutate('config',value,'imported')
+    if (editor.dirty && !confirm(t('replaceDraft'))) return
+    if (await mutate('config',value,'imported')) editor.reset()
   } catch {
     message(t('invalidFile'),true)
   } finally {

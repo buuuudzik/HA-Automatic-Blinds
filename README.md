@@ -5,7 +5,7 @@ Home Assistant app for day/night scenes and solar shading. The ingress panel sho
 [![Add Automatic Blinds to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Automatic-Blinds)
 
 1. Use the button to add this repository to a Home Assistant installation with Supervisor. Install and start **Automatic Blinds** from the app store.
-2. Open the web UI, select **Configuration** and drop a JSON file into the import area or choose it using **Choose JSON file**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities.
+2. Open the web UI, select **Configuration** and drop a JSON file into the import area or choose it using **Choose JSON file**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities, or fill out the configuration form directly.
 3. Review the decisions in **Overview** while control is paused. If migrating from Node-RED, disable the corresponding flow, then choose **Enable control**.
 
 ## How it works
@@ -18,6 +18,8 @@ Home Assistant app for day/night scenes and solar shading. The ingress panel sho
 - Set **positionInversed** when the device reports 100 as fully open. The dashboard displays closedness, where 0% is fully open and 100% is fully closed.
 
 ## Configuration
+
+Use **Configuration** to create or edit the automation settings, Home Assistant entity IDs, zones and blinds. Each zone has its own enable switch, bedroom rule, logging override and optional solar geometry. Use **Save configuration** to apply the edits and pause control, or **Discard changes** to restore the saved settings.
 
 | Field | Purpose |
 | --- | --- |
