@@ -276,7 +276,7 @@ class BlindsCard extends HTMLElement {
       return `<article class="tile"><div class="row split"><h3>${escape(zone.name)}</h3>
         ${positions.length ? `<span class="muted">${escape(positions.join(' · '))}</span>` : ''}</div>
         ${blocked ? `<span class="pill">${escape(this.#t(this.#active(zone.lock.pause) ? 'paused' : 'disabled'))}</span>` : ''}
-        ${zone.reason ? `<p class="muted">${escape(zone.reason)}</p>` : ''}</article>`
+        ${zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}</article>`
     }).join('') || `<p class="muted">${escape(this.#t('widgetNoZones'))}</p>`}</div>`
   }
 
@@ -298,7 +298,7 @@ class BlindsCard extends HTMLElement {
       this.#active(global.pause) ? this.#t('globalTimedPause') :
         scopeButtons.slice(1).filter(([feature]) => global[feature] === false).map(([,label]) => this.#t(label)).join(' · ')
     return `${inherited ? `<p class="warning">${escape(this.#t('inheritedLocks'))} · ${escape(inherited)}</p>` : ''}
-      ${zone.reason ? `<p class="muted">${escape(zone.reason)}</p>` : ''}
+      ${zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}
       ${this.#locks(zone,controls)}${controls ? `<div class="group"><strong>${escape(this.#t('widgetAllBlinds'))}</strong>
         ${this.#coverControls(zone.blinds,'all',zone.manualPreset)}</div>` : ''}
       <div class="covers">${zone.blinds.map((blind,i) => {
@@ -311,7 +311,7 @@ class BlindsCard extends HTMLElement {
           <div class="cover-details"><h3>${escape(blind.name)}</h3>
             <span class="muted">${escape(this.#t('live'))} ${position} · ${escape(this.#t('target'))} ${target}</span>
             ${blind.status ? `<span class="muted">${escape(this.#t(blind.status))}</span>` : ''}
-            ${blind.reason ? `<p class="muted">${escape(blind.reason)}</p>` : ''}
+            ${blind.reason ? `<p class="muted">${escape(this.#t(blind.reason))}</p>` : ''}
           </div>${controls ? this.#coverControls([blind],i) : ''}</article>`
       }).join('')}</div>`
   }

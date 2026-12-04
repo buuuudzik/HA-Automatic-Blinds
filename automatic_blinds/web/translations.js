@@ -355,6 +355,12 @@ for (const [key,en,pl,de] of widgetLabels) {
 }
 
 const zoneMovementLabels = [
+  ['scene-retry','Night scene retry','Ponowienie sceny nocnej','Nachtszene erneut'],
+  ['retrying night scene','Retrying night scene','Ponawianie sceny nocnej','Nachtszene wird erneut ausgeführt'],
+  ['Night scene: target is fully closed','Night scene: target is fully closed','Scena noc: cel to pełne zamknięcie','Nachtszene: Ziel ist vollständig geschlossen'],
+  ['Night scene: blind is not fully closed','Night scene: blind is not fully closed','Scena noc: roleta nie jest domknięta','Nachtszene: Rollo ist nicht vollständig geschlossen'],
+  ['Blind unavailable in Home Assistant','Blind unavailable in Home Assistant','Roleta niedostępna w Home Assistant','Rollo in Home Assistant nicht verfügbar'],
+  ['Retrying night scene: blind has not reached the closed position','Retrying night scene: blind has not reached the closed position','Ponawiam scenę nocną: roleta nie osiągnęła pozycji zamkniętej','Nachtszene wird wiederholt: Rollo hat die geschlossene Position nicht erreicht'],
   ['openAll','Open all','Otwórz wszystkie','Alle öffnen'],
   ['closeAll','Close all','Zamknij wszystkie','Alle schließen'],
   ['manual','Manual','Ręczne','Manuell'],

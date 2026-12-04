@@ -361,3 +361,65 @@ test('zone controls open, close and apply the named preset using each blind’s 
   input.zones[0].manualPreset.icon = 'unsupported'
   assert.throws(() => runtime.import(input),/Invalid manual position preset/)
 })
+
+test('night status shows the closed target and omits the hypothetical solar target',async t => {
+  const {runtime,snapshot,setTime,calls} = fixture(t)
+  setTime(at + 60_000)
+  snapshot({scene:'off',position:5})
+  await runtime.import(config)
+  await runtime.arm(true)
+  await runtime.evaluate()
+  const summary = runtime.status().summary
+  assert.equal(summary.result,'night scene - no sun correction')
+  assert.equal(summary.zones[0].shade,undefined)
+  assert.equal(summary.zones[0].blinds[0].position,95)
+  assert.equal(summary.zones[0].blinds[0].target,100)
+  assert.match(summary.zones[0].blinds[0].reason,/not fully closed/)
+  assert.equal(calls.length,0)
+})
+
+test('retries only unsettled night scene commands and stops after two attempts',async t => {
+  const {runtime,calls,snapshot,sceneChange,setTime} = fixture(t)
+  const input = structuredClone(config)
+  const native = 'cover.native_night'
+  input.zones[0].blinds.push({name:'Native',entityId:native})
+  snapshot({position:100,extra:[state(native,'closed',{supported_features:2})]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  sceneChange('on','off')
+  await runtime.evaluate()
+  assert.equal(calls.length,2)
+  assert.ok(calls.some(call => call.target.entity_id === native && call.service === 'close_cover'))
+
+  for (const minute of [2,4,6]) {
+    setTime(at + minute * 60_000)
+    await runtime.evaluate()
+  }
+  assert.equal(calls.filter(call => call.target.entity_id === cover).length,3)
+  assert.equal(calls.filter(call => call.target.entity_id === native).length,1)
+  assert.equal(runtime.status().history.filter(entry => entry.trigger === 'scene-retry').length,2)
+})
+
+test('night retry respects manual movement and zone and global night locks',async t => {
+  const {runtime,calls,snapshot,sceneChange,coverChange,setTime} = fixture(t)
+  snapshot({position:60})
+  await runtime.import(config)
+  await runtime.arm(true)
+  sceneChange('on','off')
+  await runtime.evaluate()
+
+  await runtime.changeLock({zoneId:'living-room',feature:'night',enabled:false})
+  setTime(at + 2 * 60_000)
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+  await runtime.changeLock({zoneId:'living-room',feature:'night',enabled:true})
+  await runtime.changeLock({zoneId:null,feature:'night',enabled:false})
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+
+  await runtime.changeLock({zoneId:null,feature:'night',enabled:true})
+  coverChange(95,{phase:'opening',context:{id:'manual',user_id:'resident'}})
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+})

@@ -28,6 +28,7 @@ export const COMMAND_SETTLE_MS = 5 * MINUTE_MS;
 export const SUN_CORRECTION_STEP_MINUTES = 15;
 // Różnica pozycji (w punktach) traktowana jako zgodna z celem
 export const POSITION_TOLERANCE = 5;
+const NIGHT_POSITION_TOLERANCE = 1;
 // Poniżej tej elewacji słońca sterowanie słońcem nie działa
 export const MIN_SUN_ELEVATION = 5;
 // Zasłonięcie (0 = otwarta, 100 = zamknięta) przy słońcu w oknie; bez pasków roleta się nie przesłania
@@ -95,6 +96,7 @@ export class AutomaticBlinds {
     private writeLog: (...args: string[]) => void = () => {},
     private locks: ControlLocks = {},
     private manualMoves: Readonly<Record<string, number>> = {},
+    private nightRetries: ReadonlySet<string> = new Set(),
   ) {
     this.inputs = createInputs(states);
   }
@@ -370,8 +372,11 @@ export class AutomaticBlinds {
   }
 
   private getPosition(blind: BlindConfig): number | undefined {
-    const raw = Number(this.inputs.getEntityAttribute(blind.entityId, "current_position"));
-    return Number.isFinite(raw) ? fromDevicePosition(blind, raw) : undefined;
+    const raw = this.inputs.getEntityAttribute(blind.entityId, "current_position");
+    const position = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")
+      ? Number(raw) : undefined;
+    if (position !== undefined && Number.isFinite(position)) return fromDevicePosition(blind, position);
+    return this.inputs.getEntityStateValue(blind.entityId) === "closed" ? 100 : undefined;
   }
 
   /** Powód, dla którego korekta słońcem nie może teraz zmieniać rolet (undefined = może) */
@@ -380,18 +385,19 @@ export class AutomaticBlinds {
     if (!this.isEnabled()) {
       return { result: "disabled", reason: "automation disabled" };
     }
+    if (this.getScene() !== "day") {
+      return {
+        result: "night scene - no sun correction",
+        reason: "night scene: solar correction paused",
+      };
+    }
+
     const lock = this.lockGate(this.locks.global,"Global","shade");
     if (lock) return lock;
     if (!this.isSunCorrectionTime()) {
       return {
         result: "waiting for quarter hour",
         reason: "solar correction only at :00, :15, :30, :45",
-      };
-    }
-    if (this.getScene() !== "day") {
-      return {
-        result: "night scene - no sun correction",
-        reason: "night scene: solar correction paused",
       };
     }
 
@@ -427,6 +433,7 @@ export class AutomaticBlinds {
         }
       : undefined;
     const gate = sceneGate ?? this.getSunGate();
+    const night = this.getScene() === "night" || switchCommand?.payload.command === "off";
 
     const now = this.now();
     const commands: Command[] = [];
@@ -441,6 +448,20 @@ export class AutomaticBlinds {
       zones.push(zoneSummary);
       if (zone.enabled === false) {
         zoneSummary.reason = "zone disabled (enabled: false)";
+        return;
+      }
+
+      if (night) {
+        const nightGate = !this.isEnabled()
+          ? {result:"disabled",reason:"Home Assistant automation switch disabled"}
+          : this.lockGate(this.locks.global,"Global","night") ?? this.lockGate(this.locks.zones?.[index],"Zone","night");
+        const reason = sceneGate?.reason ?? nightGate?.reason ?? "Night scene: target is fully closed";
+        zoneSummary.reason = reason;
+        for (const blind of zone.blinds) {
+          const report = this.nightBlind(blind, now, reason, !switchCommand && !nightGate);
+          zoneSummary.blinds.push(report.summary);
+          if (report.command) commands.push(report.command);
+        }
         return;
       }
 
@@ -485,7 +506,7 @@ export class AutomaticBlinds {
     });
 
     const finalCommands: Command[] = switchCommand ? [switchCommand] : commands;
-    const result = gate ? gate.result : "evaluated";
+    const result = night && commands.length ? "retrying night scene" : gate?.result ?? "evaluated";
     const previous = this.saveSummary(
       trigger,
       result,
@@ -500,6 +521,31 @@ export class AutomaticBlinds {
       });
     }
     return finalCommands;
+  }
+
+  private nightBlind(blind: BlindConfig, now: number, reason: string, mayRetry: boolean):
+    { command?: BlindCommand; summary: BlindSummary } {
+    const position = this.getPosition(blind);
+    const base = {name:blind.name, entityId:blind.entityId, position, target:100};
+    const state = this.inputs.getEntityStateValue(blind.entityId);
+    if (!state || state === "unknown" || state === "unavailable") {
+      return {summary:{...base,status:"missing-entity",reason:"Blind unavailable in Home Assistant"}};
+    }
+    const lockedUntil = this.getManualLockUntil(blind,now);
+    if (lockedUntil !== undefined) {
+      return {summary:{...base,status:"manual-lock",lockedUntil:new Date(lockedUntil).toISOString(),
+        reason:`External movement: locked until ${this.time(lockedUntil)}`}};
+    }
+    if (position !== undefined && position >= 100 - NIGHT_POSITION_TOLERANCE) {
+      return {summary:{...base,status:"in-target",reason}};
+    }
+    if (mayRetry && this.nightRetries.has(blind.entityId) && !["opening","closing"].includes(String(state))) {
+      return {command:this.positionCommand(blind,100),
+        summary:{...base,status:"command",reason:"Retrying night scene: blind has not reached the closed position"}};
+    }
+    return {summary:{...base,status:"waiting",reason:
+      reason === "Night scene: target is fully closed" && (position !== undefined || state === "open")
+        ? "Night scene: blind is not fully closed" : reason}};
   }
 
   private sunCommand(

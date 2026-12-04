@@ -7,6 +7,9 @@ import {exportConfig, validateConfig} from './configuration.mjs'
 
 const LIMITS = {runs: 1440, history: 1000, logs: 1000}
 const sceneState = state => state === 'on' || state === 'off'
+const NIGHT_RETRY_INTERVAL = 90_000
+const NIGHT_RETRY_WINDOW = 10 * 60_000
+const NIGHT_MAX_RETRIES = 2
 
 const lockFeatures = new Set(['enabled','day','night','shade'])
 const pauseReasons = new Set(['service','cleaning','other'])
@@ -91,17 +94,46 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     return data.locks.zones.find(entry => entry.id === String(zone.id))?.scope
   }
 
+  function retryNightBlinds(epoch, at) {
+    if (!data.armed || epoch === undefined) return new Set()
+    const attempts = new Map()
+    for (const entry of data.history) {
+      if (entry.nightEpoch !== epoch || !['scene-change','scene-retry'].includes(entry.trigger) ||
+          entry.status === 'preview') continue
+      const time = Date.parse(entry.sentAt ?? entry.at)
+      const previous = attempts.get(entry.entityId)
+      if (!previous) attempts.set(entry.entityId,{count:1,last:time,first:time})
+      else {
+        previous.count++
+        previous.last = Math.max(previous.last,time)
+        previous.first = Math.min(previous.first,time)
+      }
+    }
+    return new Set([...attempts].filter(([,attempt]) =>
+      attempt.count <= NIGHT_MAX_RETRIES && at - attempt.first < NIGHT_RETRY_WINDOW &&
+      at - attempt.last >= NIGHT_RETRY_INTERVAL).map(([id]) => id))
+  }
+
+  function endpointService(id,target) {
+    const features = states.get(id)?.attributes?.supported_features
+    if (!Number.isFinite(features) || (features & 4)) return undefined
+    if (target === 0 && (features & 1)) return 'open_cover'
+    if (target === 100 && (features & 2)) return 'close_cover'
+  }
+
   async function run(trigger, scene) {
     if (!connected || !config) return
     const timestamp = now()
-    const seenScene = states.get(config.entities.dayNightScene)?.state
-    if (!sceneState(seenScene)) return
+    const seenScene = states.get(config.entities.dayNightScene)
+    if (!sceneState(seenScene?.state)) return
+    const nightEpoch = seenScene.state === 'off' ? seenScene.last_changed ?? seenScene.last_updated : undefined
+    const nightRetries = scene ? new Set() : retryNightBlinds(nightEpoch,timestamp)
     const values = new Map([[SUMMARY_KEY,data.summary]])
     const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
     const locks = {global:data.locks.global,zones:config.zones.map(zoneLock)}
     const engine = new AutomaticBlinds(
       config, () => timestamp, store, states, clock,
-      (source,message) => log('debug',source,message), locks, data.manualMoves,
+      (source,message) => log('debug',source,message), locks, data.manualMoves, nightRetries,
     )
     const commands = scene ? engine.onSceneChange(scene) : engine.onScheduleEvent()
     const summary = {...store.get(SUMMARY_KEY), armed:data.armed}
@@ -112,8 +144,11 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const {payload} = command
       const entityId = scene ? payload.entity_id : payload.target.entity_id
       const decision = summary.zones.flatMap(zone => zone.blinds).find(blind => blind.entityId === entityId)
+      const nightCommand = !scene && decision?.target === 100 && nightEpoch !== undefined
       return {
-        at:summary.at, trigger, entityId,
+        at:summary.at, trigger:nightCommand && trigger === 'schedule' ? 'scene-retry' : trigger, entityId,
+        nightEpoch:nightCommand ? nightEpoch : undefined,
+        service:nightCommand ? endpointService(entityId,100) : undefined,
         name:decision?.name, previous:decision?.position, target:decision?.target,
         position:scene ? undefined : payload.data.position,
         scene:scene ? payload.command : undefined,
@@ -312,8 +347,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
           const features = state?.attributes?.supported_features
           const available = state && !['unknown','unavailable'].includes(state.state)
           const canSetPosition = features === undefined || Boolean(features & 4)
-          const service = canSetPosition ? undefined : action === 'open' && features & 1 ? 'open_cover' :
-            action === 'close' && features & 2 ? 'close_cover' : undefined
+          const service = endpointService(blind.entityId,target)
           const error = !available ? 'Blind is unavailable.' :
             !canSetPosition && !service ? 'Blind does not support this movement.' : undefined
           return {

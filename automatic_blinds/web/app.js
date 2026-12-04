@@ -216,12 +216,12 @@ function overview() {
             position="${escape(current ?? '')}" target="${escape(last?.target ?? '')}"></blind-visual>
           <div class="reading"><span>${escape(t('live'))} <strong>${escape(percent(current))}</strong></span>
         ${meter}<span>${escape(t('target'))} <strong>${escape(percent(last?.target))}</strong></span></div></div>
-        ${last ? `<p class="muted">${escape(last.reason)}</p>` : ''}</article>`
+        ${last ? `<p class="muted">${escape(t(last.reason))}</p>` : ''}</article>`
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
-      ${zone.enabled === false ? pill('disabled') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
+      ${zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
       ${zonePreview(zone,`data-action="view-map" data-zone="${index}"`)}
-      ${decision?.reason ? `<p class="muted">${escape(decision.reason)}</p>` : ''}
+      ${decision?.reason ? `<p class="muted">${escape(t(decision.reason))}</p>` : ''}
       ${decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
       <div class="zone-movement" role="group" aria-label="${escape(t('widgetAllBlinds'))}">
         ${[['open',t('openAll'),'play'],['close',t('closeAll'),'close'],
