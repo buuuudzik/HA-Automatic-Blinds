@@ -84,6 +84,9 @@ export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassist
         await runtime.import(await body(request))
         return json(response,200,{ok:true})
       }
+      if (request.method === 'POST' && path === 'api/resume-night-blind') {
+        return json(response,200,await runtime.resumeNightBlind(await body(request)))
+      }
       if (request.method === 'POST' && path === 'api/zone-movement') {
         return json(response,200,await runtime.moveZone(await body(request)))
       }

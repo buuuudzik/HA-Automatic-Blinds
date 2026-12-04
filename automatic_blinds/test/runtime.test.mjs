@@ -150,7 +150,7 @@ test('zone and global locks gate independent day, night and shading actions',asy
     ...multiple.zones[0],id:'second',name:'Second',
     blinds:[{name:'Second',entityId:'cover.second_window'}],
   })
-  snapshot({scene:'off'})
+  snapshot({scene:'off',position:0})
   await runtime.import(multiple)
   await runtime.arm(true)
 
@@ -370,7 +370,6 @@ test('night status shows the closed target and omits the hypothetical solar targ
   setTime(at + 60_000)
   snapshot({scene:'off',position:5})
   await runtime.import(config)
-  await runtime.arm(true)
   await runtime.evaluate()
   const summary = runtime.status().summary
   assert.equal(summary.result,'night scene - no sun correction')
@@ -381,7 +380,7 @@ test('night status shows the closed target and omits the hypothetical solar targ
   assert.equal(calls.length,0)
 })
 
-test('retries only unsettled night scene commands and stops after two attempts',async t => {
+test('retries only unsettled night scene commands and backs off after two quick retries',async t => {
   const {runtime,calls,snapshot,sceneChange,setTime} = fixture(t)
   const input = structuredClone(config)
   const native = 'cover.native_night'
@@ -401,6 +400,9 @@ test('retries only unsettled night scene commands and stops after two attempts',
   assert.equal(calls.filter(call => call.target.entity_id === cover).length,3)
   assert.equal(calls.filter(call => call.target.entity_id === native).length,1)
   assert.equal(runtime.status().history.filter(entry => entry.trigger === 'scene-retry').length,2)
+  setTime(at + 14 * 60_000)
+  await runtime.evaluate()
+  assert.equal(calls.filter(call => call.target.entity_id === cover).length,4)
 })
 
 test('night retry respects manual movement and zone and global night locks',async t => {
@@ -415,13 +417,13 @@ test('night retry respects manual movement and zone and global night locks',asyn
   setTime(at + 2 * 60_000)
   await runtime.evaluate()
   assert.equal(calls.length,1)
-  await runtime.changeLock({zoneId:'living-room',feature:'night',enabled:true})
   await runtime.changeLock({zoneId:null,feature:'night',enabled:false})
+  await runtime.changeLock({zoneId:'living-room',feature:'night',enabled:true})
   await runtime.evaluate()
   assert.equal(calls.length,1)
 
-  await runtime.changeLock({zoneId:null,feature:'night',enabled:true})
   coverChange(95,{phase:'opening',context:{id:'manual',user_id:'resident'}})
+  await runtime.changeLock({zoneId:null,feature:'night',enabled:true})
   await runtime.evaluate()
   assert.equal(calls.length,1)
   assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
@@ -472,7 +474,7 @@ test('reconnect recovers a known old closure once and leaves an already confirme
   await restarted.evaluate()
   assert.equal(calls.length,3)
   assert.equal(calls[2].target.entity_id,cover)
-  assert.equal(restarted.status().history[0].trigger,'night-recovery')
+  assert.equal(restarted.status().history[0].trigger,'scene-retry')
   await restarted.evaluate()
   assert.equal(calls.length,3)
 })
@@ -524,4 +526,36 @@ test('the expiry timer closes a blind between normal minute checks',async t => {
   } finally {
     clearTimeout(timeout)
   }
+})
+
+test('night startup closes an open blind without any earlier scene command',async t => {
+  const {runtime,calls,snapshot,start,setTime} = fixture(t)
+  snapshot({scene:'on'})
+  await runtime.import(config)
+  await runtime.arm(true)
+  const restarted = start()
+  t.after(() => restarted.stop())
+  setTime(Date.parse('2026-07-12T20:01:00Z'))
+  snapshot({scene:'off',position:100,sceneUpdated:at})
+  // A queued lock write drains the startup check without asking for an evaluation.
+  await restarted.changeLock({zoneId:null,feature:'day',enabled:true})
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].target.entity_id,cover)
+  assert.equal(calls[0].service_data.position,0)
+})
+
+test('resume clears only the selected manual lock and closes without waiting for the retry interval',async t => {
+  const {runtime,calls,snapshot,coverChange,setTime} = fixture(t)
+  snapshot({scene:'off',position:70,sceneUpdated:at - 300000})
+  await runtime.import(config)
+  await runtime.arm(true)
+  setTime(at + 1000)
+  coverChange(90,{context:{id:'manual',user_id:'resident'}})
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+  await runtime.resumeNightBlind({zoneId:'living-room',entityId:cover})
+  assert.equal(calls.length,2)
+  assert.equal(calls[1].service_data.position,0)
+  assert.equal(runtime.status().summary.zones[0].blinds[0].lockedUntil,undefined)
 })

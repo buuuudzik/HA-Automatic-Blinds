@@ -357,7 +357,9 @@ for (const [key,en,pl,de] of widgetLabels) {
 const zoneMovementLabels = [
   ['night-manual-expiry','Close after manual lock','Domknięcie po blokadzie ręcznej','Schließen nach manueller Sperre'],
   ['night-recovery','Night scene recovery','Domknięcie po ponownym połączeniu','Nachtszene nach Wiederverbindung'],
-  ['closeOne','Close this blind','Domknij roletę','Dieses Rollo schließen'],
+  ['resumeNightBlind','Resume and close','Wznów i domknij','Fortsetzen und schließen'],
+  ['manualLockUntil','Manual lock until','Blokada ręczna do','Manuelle Sperre bis'],
+  ['nightBlindResumed','Manual lock cleared.','Zwolniono ręczną blokadę rolety.','Manuelle Sperre aufgehoben.'],
   ['scene-retry','Night scene retry','Ponowienie sceny nocnej','Nachtszene erneut'],
   ['retrying night scene','Retrying night scene','Ponawianie sceny nocnej','Nachtszene wird erneut ausgeführt'],
   ['Night scene: target is fully closed','Night scene: target is fully closed','Scena noc: cel to pełne zamknięcie','Nachtszene: Ziel ist vollständig geschlossen'],

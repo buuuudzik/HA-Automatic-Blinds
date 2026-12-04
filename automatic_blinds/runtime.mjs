@@ -7,10 +7,10 @@ import {exportConfig, validateConfig} from './configuration.mjs'
 
 const LIMITS = {runs: 1440, history: 1000, logs: 1000}
 const sceneState = state => state === 'on' || state === 'off'
-const nightEpochFor = state => state?.state === 'off' ? state.last_changed ?? state.last_updated : undefined
+const nightEpochFor = state => state?.state === 'off' ? state.last_changed ?? state.last_updated ?? 'off' : undefined
 const NIGHT_RETRY_INTERVAL = 90_000
-const NIGHT_RETRY_WINDOW = 10 * 60_000
-const NIGHT_MAX_RETRIES = 2
+const NIGHT_RETRY_BACKOFF = 10 * 60_000
+const NIGHT_QUICK_ATTEMPTS = 3
 
 const lockFeatures = new Set(['enabled','day','night','shade'])
 const pauseReasons = new Set(['service','cleaning','other'])
@@ -45,7 +45,6 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   let location = null
   let states = new Map()
   let connected = false
-  let recoveryEpoch
   let timeZone = 'UTC'
   let clock
   let queue = Promise.resolve()
@@ -97,70 +96,24 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     return data.locks.zones.find(entry => entry.id === String(zone.id))?.scope
   }
 
-  function retryNightBlinds(epoch, at) {
+  function nightCorrectionsFor(epoch,at,resumeId) {
     if (!data.armed || epoch === undefined) return new Set()
     const attempts = new Map()
     for (const entry of data.history) {
-      if (entry.nightEpoch !== epoch || !['scene-change','scene-retry'].includes(entry.trigger) ||
+      if (entry.nightEpoch !== epoch || !['scene-change','scene-retry','night-recovery','night-manual-expiry'].includes(entry.trigger) ||
           entry.status === 'preview') continue
       const time = Date.parse(entry.sentAt ?? entry.at)
-      const previous = attempts.get(entry.entityId)
-      if (!previous) attempts.set(entry.entityId,{count:1,last:time,first:time})
-      else {
-        previous.count++
-        previous.last = Math.max(previous.last,time)
-        previous.first = Math.min(previous.first,time)
-      }
-    }
-    return new Set([...attempts].filter(([,attempt]) =>
-      attempt.count <= NIGHT_MAX_RETRIES && at - attempt.first < NIGHT_RETRY_WINDOW &&
-      at - attempt.last >= NIGHT_RETRY_INTERVAL).map(([id]) => id))
-  }
-
-  function expiredManualNightBlinds(epoch,at) {
-    const start = Date.parse(epoch)
-    if (!data.armed || !Number.isFinite(start)) return new Set()
-    const attempts = new Map()
-    for (const entry of data.history) {
-      if (entry.nightEpoch !== epoch || entry.trigger !== 'night-manual-expiry' ||
-          entry.manualAt !== data.manualMoves[entry.entityId]) continue
-      const time = Date.parse(entry.sentAt ?? entry.at)
-      const prior = attempts.get(entry.entityId)
-      attempts.set(entry.entityId,prior ?
-        {count:prior.count + 1,first:Math.min(prior.first,time),last:Math.max(prior.last,time)} :
-        {count:1,first:time,last:time})
+      if (!Number.isFinite(time)) continue
+      const manualAt = data.manualMoves[entry.entityId]
+      if (manualAt !== undefined && time < manualAt + MANUAL_LOCK_MS) continue
+      const attempt = attempts.get(entry.entityId)
+      attempts.set(entry.entityId,attempt ? {count:attempt.count + 1,last:Math.max(attempt.last,time)} : {count:1,last:time})
     }
     return new Set([...blinds.keys()].filter(id => {
-      const expires = data.manualMoves[id] + MANUAL_LOCK_MS
-      if (!(expires > start && expires <= at)) return false
       const attempt = attempts.get(id)
-      return !attempt || (attempt.count <= NIGHT_MAX_RETRIES && at - attempt.first < NIGHT_RETRY_WINDOW &&
-        at - attempt.last >= NIGHT_RETRY_INTERVAL)
+      const interval = attempt?.count >= NIGHT_QUICK_ATTEMPTS ? NIGHT_RETRY_BACKOFF : NIGHT_RETRY_INTERVAL
+      return id === resumeId || !attempt || at - attempt.last >= interval
     }))
-  }
-
-  function recoverNightBlinds(epoch,at) {
-    const start = Date.parse(epoch)
-    if (!data.armed || epoch !== recoveryEpoch || !Number.isFinite(start) || start > at) return new Set()
-    const attempts = new Map()
-    const excluded = new Set()
-    for (const entry of data.history) {
-      const sent = Date.parse(entry.sentAt ?? entry.at)
-      if (!Number.isFinite(sent) || sent < start || entry.status === 'preview') continue
-      if (entry.trigger === 'manual' || entry.trigger === 'night-recovery') excluded.add(entry.entityId)
-      if (entry.trigger === 'scene-change' && entry.target === 100 &&
-          (entry.nightEpoch === undefined || entry.nightEpoch === epoch)) attempts.set(entry.entityId,sent)
-    }
-    for (const run of data.runs) {
-      if (run.scene !== 'night' || Date.parse(run.at) < start) continue
-      for (const zone of run.zones) {
-        for (const blind of zone.blinds) {
-          if (blind.position >= 99) excluded.add(blind.entityId)
-        }
-      }
-    }
-    return new Set([...attempts].filter(([id,sent]) => at - sent >= NIGHT_RETRY_WINDOW &&
-      !excluded.has(id) && !(data.manualMoves[id] >= start)).map(([id]) => id))
   }
 
   function endpointService(id,target) {
@@ -170,17 +123,13 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     if (target === 100 && (features & 2)) return 'close_cover'
   }
 
-  async function run(trigger, scene) {
+  async function run(trigger, scene, resumeId) {
     if (!connected || !config) return
     const timestamp = now()
     const seenScene = states.get(config.entities.dayNightScene)
     if (!sceneState(seenScene?.state)) return
     const nightEpoch = nightEpochFor(seenScene)
-    const nightRetries = scene ? new Set() : retryNightBlinds(nightEpoch,timestamp)
-    const recovery = scene ? new Set() : recoverNightBlinds(nightEpoch,timestamp)
-    const expiredManual = scene ? new Set() : expiredManualNightBlinds(nightEpoch,timestamp)
-    for (const id of nightRetries) recovery.delete(id)
-    const nightCorrections = new Set([...nightRetries,...recovery,...expiredManual])
+    const nightCorrections = scene ? new Set() : nightCorrectionsFor(nightEpoch,timestamp,resumeId)
     const values = new Map([[SUMMARY_KEY,data.summary]])
     const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
     const locks = {global:data.locks.global,zones:config.zones.map(zoneLock)}
@@ -199,12 +148,12 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const decision = summary.zones.flatMap(zone => zone.blinds).find(blind => blind.entityId === entityId)
       const nightCommand = !scene && decision?.target === 100 && nightEpoch !== undefined
       const followingUp = nightCommand && trigger === 'schedule'
-      const afterManual = followingUp && expiredManual.has(entityId)
-      const recovering = followingUp && recovery.has(entityId)
-      const nativeClose = recovering && (states.get(entityId)?.attributes?.supported_features & 2)
-      const source = afterManual ? 'night-manual-expiry' : recovering ? 'night-recovery' : followingUp ? 'scene-retry' : trigger
+      const manualAt = data.manualMoves[entityId]
+      const afterManual = followingUp && manualAt !== undefined && manualAt + MANUAL_LOCK_MS <= timestamp
+      const nativeClose = nightCommand && followingUp && (states.get(entityId)?.attributes?.supported_features & 2)
+      const source = afterManual ? 'night-manual-expiry' : followingUp ? 'scene-retry' : trigger
       return {
-        at:summary.at, trigger:source, entityId, manualAt:afterManual ? data.manualMoves[entityId] : undefined,
+        at:summary.at, trigger:source, entityId,
         nightEpoch:nightCommand ? nightEpoch : undefined,
         service:nativeClose ? 'close_cover' : nightCommand ? endpointService(entityId,100) : undefined,
         name:decision?.name, previous:decision?.position, target:decision?.target,
@@ -286,11 +235,14 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       clock = new Intl.DateTimeFormat('en-GB', {timeZone:zone, hour:'2-digit', minute:'2-digit', hourCycle:'h23'})
       timeZone = clock.resolvedOptions().timeZone
       states = new Map(snapshot.map(state => [state.entity_id,state]))
-      recoveryEpoch = data.armed ? nightEpochFor(states.get(config?.entities.dayNightScene)) : undefined
       connected = true
       connectionError = null
       scheduleManualExpiry()
-      enqueue(() => { log('info','app','Connected to Home Assistant'); save() })
+      enqueue(async () => {
+        log('info','app','Connected to Home Assistant')
+        save()
+        if (data.armed && nightEpochFor(states.get(config?.entities.dayNightScene))) await run('schedule')
+      })
     },
     connection(active, reason) {
       connected = active
@@ -308,7 +260,12 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       else states.delete(id)
       if (blinds.has(id)) {
         const movement = coverMovement(previous,state,event,now())
-        if (movement) enqueue(() => trackMovement(id,movement))
+        const changed = movement || previous?.state !== state?.state ||
+          previous?.attributes?.current_position !== state?.attributes?.current_position
+        if (changed) enqueue(async () => {
+          if (movement) trackMovement(id,movement)
+          if (data.armed && nightEpochFor(states.get(config?.entities.dayNightScene))) await run('schedule')
+        })
       }
       if (id === config?.entities.dayNightScene) scheduleManualExpiry()
       if (id === config?.entities.dayNightScene && sceneState(old?.state) &&
@@ -409,6 +366,23 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         log('info','app',value ? 'Control enabled' : 'Control paused')
         save()
         scheduleManualExpiry()
+        if (value && nightEpochFor(states.get(config?.entities.dayNightScene))) return run('schedule')
+      })
+    },
+    resumeNightBlind({zoneId,entityId} = {}) {
+      return enqueue(async () => {
+        if (!connected || !data.armed || !nightEpochFor(states.get(config?.entities.dayNightScene))) {
+          throw new Error('Night control is not active.')
+        }
+        const zone = typeof zoneId === 'string' && config?.zones.find(zone => String(zone.id) === zoneId)
+        if (!zone?.blinds.some(blind => blind.entityId === entityId)) throw new Error('Unknown blind in zone.')
+        if (!(data.manualMoves[entityId] + MANUAL_LOCK_MS > now())) throw new Error('The manual lock has already ended.')
+        delete data.manualMoves[entityId]
+        log('info','control','Manual lock cleared: ' + entityId)
+        save()
+        scheduleManualExpiry()
+        await run('schedule',undefined,entityId)
+        return {ok:true}
       })
     },
     moveZone({zoneId,action,entityId} = {}) {
@@ -475,6 +449,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         }
         log('info','locks',label + ' · ' + message)
         save()
+        if (data.armed && nightEpochFor(states.get(config?.entities.dayNightScene))) return run('schedule')
       })
     },
     evaluate() {
