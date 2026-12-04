@@ -1,3 +1,5 @@
 node_modules/
 automatic_blinds/core.mjs
 .DS_Store
+
+automatic_blinds/web/automatic-blinds-cards.js

@@ -30,6 +30,8 @@
     <symbol id="icon-add" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></symbol>
     <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3m3 0-1 14H7L6 6m4 4v6m4-6v6"></path></symbol>
     <symbol id="icon-save" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"></path></symbol>
+    <symbol id="icon-widgets" viewBox="0 0 24 24"><path d="M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z"></path></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><path d="M9 8h11v13H9zM15 5V3H4v13h2"></path></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"></path></symbol>
     <symbol id="icon-compass" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zm-5-4-2 6-6 2 2-6z"></path></symbol>
   </svg>
@@ -48,12 +50,13 @@
         <button type="button" data-tab="overview"><svg class="icon" aria-hidden="true"><use href="#icon-overview"></use></svg><span></span></button>
         <button type="button" data-tab="history"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg><span></span></button>
         <button type="button" data-tab="logs"><svg class="icon" aria-hidden="true"><use href="#icon-logs"></use></svg><span></span></button>
+        <button type="button" data-tab="widgets"><svg class="icon" aria-hidden="true"><use href="#icon-widgets"></use></svg><span></span></button>
         <div class="nav-end"><button type="button" data-tab="configuration"><svg class="icon" aria-hidden="true"><use href="#icon-configuration"></use></svg><span></span></button></div>
       </nav>
     </div>
   </header>
   <p id="feedback" role="status" hidden></p>
-  <main><div id="view"></div><div id="config-editor" hidden></div></main>
+  <main><div id="view"></div><div id="config-editor" hidden></div><div id="widgets" hidden></div></main>
   <dialog id="solar-map" aria-labelledby="solar-map-title"></dialog>
 </body>
 </html>

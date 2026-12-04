@@ -1,3 +1,8 @@
+import {join} from 'node:path'
+import {stat} from 'node:fs/promises'
+import {enableIntegrationConfig,integrationConfigStatus,integrationEntry} from './integration-config.mjs'
+import {installWidgets,widgetStatus} from './widget-files.mjs'
+import {startWidgetBridge} from './widget-bridge.mjs'
 import {MAX_CONFIG_BYTES} from './web/solar-grid.js'
 import {pathToFileURL} from 'node:url'
 import {createServer} from 'node:http'
@@ -9,7 +14,7 @@ const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
   ['config-editor.js', ['config-editor.js','text/javascript']],
-  ...['solar-grid.js','solar-map.js','sun-paths.js'].map(file => [file,[file,'text/javascript']]),
+  ...['solar-grid.js','solar-map.js','sun-paths.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js'].map(file => [file,[file,'text/javascript']]),
   ['translations.js', ['translations.js','text/javascript']],
   ['style.css', ['style.css','text/css']],
 ])
@@ -31,7 +36,17 @@ async function body(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-export function createApp(runtime, {ingress = '172.30.32.2'} = {}) {
+export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassistant', dev = false} = {}) {
+  const configPath = join(home,'configuration.yaml')
+  let pendingSetup = Promise.resolve()
+
+  async function setupStatus() {
+    const integration = dev ? {configured:false} : await integrationConfigStatus(configPath).catch(error => ({
+      configured:null, configError:error.message,
+    }))
+    return {...await widgetStatus(home),...integration,entry:integrationEntry,editable:!dev}
+  }
+
   return createServer(async (request,response) => {
     if (request.socket.remoteAddress !== ingress) return json(response,403,{error:'Access denied.'})
     const url = new URL(request.url,'http://localhost')
@@ -51,6 +66,19 @@ export function createApp(runtime, {ingress = '172.30.32.2'} = {}) {
           })
           return response.end(content)
         }
+      }
+      if (request.method === 'GET' && path === 'api/widgets/view') return json(response,200,runtime.widgetView())
+      if (request.method === 'GET' && path === 'api/widgets/setup') return json(response,200,await setupStatus())
+      if (request.method === 'POST' && ['api/widgets/install','api/widgets/configure'].includes(path)) {
+        if (dev) throw new Error('Widget installation is available in the Home Assistant app.')
+        await body(request)
+        const work = pendingSetup.then(async () => {
+          if (path.endsWith('/install')) await installWidgets(home)
+          else await enableIntegrationConfig(configPath)
+          return setupStatus()
+        })
+        pendingSetup = work.catch(() => {})
+        return json(response,200,await work)
       }
       if (request.method === 'POST' && path === 'api/config') {
         await runtime.import(await body(request))
@@ -78,10 +106,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     core:process.env.AUTOMATIC_BLINDS_HA_URL,
   })
   const runtime = createRuntime({ha, file:process.env.AUTOMATIC_BLINDS_DATA ?? '/data/automatic-blinds.json'})
-  const http = createApp(runtime, local ? {ingress:'127.0.0.1'} : {})
+  const home = '/homeassistant'
+  let bridge
+  if (!local) {
+    try {
+      bridge = await startWidgetBridge(runtime,home)
+    } catch (error) {
+      console.warn('Automatic Blinds widget bridge:',error.message)
+    }
+    try {
+      if ((await stat(join(home,'www','automatic_blinds'))).isDirectory()) await installWidgets(home)
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.warn('Automatic Blinds widgets:',error.message)
+    }
+  }
+  const http = createApp(runtime, local ? {ingress:'127.0.0.1',dev:true} : {home})
   http.listen(Number(process.env.AUTOMATIC_BLINDS_PORT ?? 8099),local ? '127.0.0.1' : '0.0.0.0')
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async () => {
     http.close()
+    bridge?.close()
+    bridge?.closeAllConnections()
     await runtime.stop()
   })
 }

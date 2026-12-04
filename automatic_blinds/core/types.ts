@@ -5,6 +5,8 @@ export type BlindConfig = {
   // true: pozycja urządzenia 100 = otwarte, 0 = zamknięte
   positionInversed?: boolean;
   hasDayNightStripes?: boolean;
+  appearance?: "roller" | "zebra" | "venetian" | "pleated" | "curtain" | "shutter";
+  movement?: "top" | "bottom" | "left" | "right" | "split" | "center";
 };
 
 export type SunConfig = {

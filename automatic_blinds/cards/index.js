@@ -1,0 +1,418 @@
+import {resolveLanguage,translations} from '../web/translations.js'
+import {visualAppearance} from '../web/blind-visual.js'
+
+const clients = new WeakMap()
+const icon = name => `<ha-icon icon="mdi:${name}" aria-hidden="true"></ha-icon>`
+const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
+})[char])
+
+function client(hass) {
+  const key = hass.connection ?? hass
+  if (clients.has(key)) return clients.get(key)
+  const listeners = new Set()
+  let timer, pending, state, error
+  const notify = () => listeners.forEach(listener => listener(state,error))
+  function publish(next) {
+    if (state && next && next.clockAt < state.clockAt) return
+    state = next
+    error = null
+    notify()
+  }
+  async function refresh() {
+    if (pending) return pending
+    pending = Promise.resolve().then(() => hass.callWS({type:'automatic_blinds/status'}))
+      .then(publish).catch(failure => {error = failure; notify()})
+      .finally(() => {
+        pending = undefined
+        clearTimeout(timer)
+        if (listeners.size) timer = setTimeout(refresh,5000)
+      })
+    return pending
+  }
+  const channel = {
+    subscribe(listener) {
+      listeners.add(listener)
+      listener(state,error)
+      if (listeners.size === 1) void refresh()
+      return () => {
+        listeners.delete(listener)
+        if (!listeners.size) {
+          clearTimeout(timer)
+          state = undefined
+          error = undefined
+        }
+      }
+    },
+    publish,
+    refresh,
+  }
+  clients.set(key,channel)
+  return channel
+}
+
+const scopeButtons = [
+  ['enabled','lockAutomation','power'],
+  ['day','lockDay','white-balance-sunny'],
+  ['night','lockNight','weather-night'],
+  ['shade','lockShade','blinds'],
+]
+const features = {open:1,close:2,position:4,stop:8}
+const cardCss = `
+  :host {display:block;color:var(--primary-text-color,#182823);--ab-bg:var(--secondary-background-color,#f3f6f3);
+    --ab-ink:var(--primary-text-color,#182823);--ab-muted:var(--secondary-text-color,#50645a);
+    --ab-line:var(--divider-color,#dce5df);--ab-accent:var(--primary-color,#245e49)}
+  ha-card {display:block;background:var(--ha-card-background,var(--card-background-color,#fff));
+    border:1px solid var(--ab-line);border-radius:var(--ha-card-border-radius,13px);padding:14px}
+  * {box-sizing:border-box} [hidden] {display:none!important}
+  header,.row,.actions,.pills,.cover-controls {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+  header,.split {justify-content:space-between}
+  h2,h3,p {margin:0} h2 {font-size:1.15rem} h3 {font-size:.92rem}
+  header,.group,.zone-list,.covers {margin-bottom:10px}
+  button,select {font:inherit;background:var(--card-background-color,#fff);color:var(--ab-ink);
+    border:1px solid var(--ab-line);border-radius:7px;padding:4px 7px;min-height:30px}
+  button {display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+  button:disabled {opacity:.55;cursor:default}
+  button[aria-pressed=true] {border-color:var(--ab-accent);color:var(--ab-accent)}
+  button[aria-pressed=false] {color:var(--ab-muted);background:var(--ab-bg)}
+  button:focus-visible,select:focus-visible {outline:2px solid var(--ab-accent);outline-offset:2px}
+  ha-icon {width:15px;height:15px;--mdc-icon-size:15px}
+  ha-icon:empty:not(:defined) {display:none}
+  .muted,small {color:var(--ab-muted);font-size:.8rem;overflow-wrap:anywhere}
+  .pill {background:var(--ab-bg);border-radius:20px;padding:3px 8px;font-size:.76rem}
+  .group,.zone-list,.covers {display:grid;gap:7px}
+  .tile {padding:8px;border-radius:8px;background:var(--ab-bg);min-width:0}
+  .cover {display:grid;grid-template-columns:clamp(72px,26%,116px) minmax(0,1fr);align-items:center;gap:9px}
+  .cover-details {display:grid;gap:4px;min-width:0}
+  .cover-controls {grid-column:1 / -1}
+  blind-visual {display:block;min-width:0}
+  blind-visual canvas {display:block;width:100%;height:auto}
+  .warning {color:var(--warning-color,#8a5412);font-size:.83rem;margin-top:8px;overflow-wrap:anywhere}
+  .timer {font-variant-numeric:tabular-nums}
+  .timer progress {width:100%;height:6px;accent-color:var(--warning-color,#8a5412)}
+  .group-top {margin-bottom:8px}
+`
+
+const cardSheet = new CSSStyleSheet()
+cardSheet.replaceSync(cardCss)
+
+function operation(blind,action) {
+  if (['unknown','unavailable'].includes(blind.state)) return null
+  const bits = blind.supportedFeatures
+  if (action === 'stop') return bits & features.stop ? {service:'stop_cover'} : null
+  if (bits & features.position || (bits === undefined && Number.isFinite(blind.position))) {
+    const opening = action === 'open'
+    return {service:'set_cover_position',position:opening === blind.positionInversed ? 100 : 0}
+  }
+  return bits & features[action] ? {service:action + '_cover'} : null
+}
+
+function moveIcon(blinds,action) {
+  if (action === 'stop') return 'stop'
+  const directions = new Set(blinds.map(blind => blind.movement ?? 'top'))
+  if (directions.size !== 1) return action === 'open' ? 'blinds-open' : 'blinds'
+  const [direction] = directions
+  const opening = action === 'open'
+  if (direction === 'split' || direction === 'center') {
+    const expanding = direction === 'split' ? opening : !opening
+    return expanding ? 'arrow-expand-horizontal' : 'arrow-collapse-horizontal'
+  }
+  const closing = {top:'down',bottom:'up',left:'right',right:'left'}
+  const reverse = {up:'down',down:'up',left:'right',right:'left'}
+  return 'arrow-' + (opening ? reverse[closing[direction]] : closing[direction])
+}
+
+class BlindsCard extends HTMLElement {
+  #hass
+  #config = {}
+  #view
+  #channel
+  #unsubscribe
+  #error
+  #message
+  #busy = false
+  #preview = false
+  #reason
+  #tick
+  #offset = 0
+
+  constructor() {
+    super()
+    this.attachShadow({mode:'open'}).adoptedStyleSheets = [cardSheet]
+    this.shadowRoot.addEventListener('click',event => {
+      const button = event.target.closest('button[data-action]')
+      if (button && !button.disabled) void this.#action(button.dataset)
+    })
+    this.shadowRoot.addEventListener('change',event => {
+      if (event.target.id === 'reason') this.#reason = event.target.value
+    })
+  }
+
+  get isZone() {return this.localName === 'automatic-blinds-zone'}
+  getCardSize() {return this.isZone ? 4 : 3}
+  static getStubConfig() {return {}}
+  setConfig(config) {
+    if (!config || typeof config !== 'object') throw new Error('Invalid Automatic Blinds card configuration.')
+    if (this.isZone && !['string','number'].includes(typeof config.zone_id)) {
+      throw new Error('Set zone_id using Automatic Blinds → Widgets.')
+    }
+    this.#config = config
+    this.#render()
+  }
+
+  set hass(value) {
+    if (!value) return
+    this.#hass = value
+    this.#connect()
+  }
+
+  set preview({view,language}) {
+    this.#preview = true
+    this.#config = {...this.#config, language}
+    this.#receive(view)
+  }
+
+  connectedCallback() {
+    this.#connect()
+    this.#render()
+    this.#tick = setInterval(() => this.#updateTimer(),1000)
+  }
+
+  disconnectedCallback() {
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    this.#channel = undefined
+    clearInterval(this.#tick)
+  }
+
+  #receive(view,error) {
+    this.#view = view
+    this.#offset = view ? view.clockAt - Date.now() : 0
+    this.#error = error
+    this.#render()
+  }
+
+  #connect() {
+    if (!this.isConnected || this.#preview || !this.#hass) return
+    if (!this.#hass.user?.is_admin) {
+      this.#unsubscribe?.()
+      this.#unsubscribe = undefined
+      this.#channel = undefined
+      this.#view = undefined
+      this.#render()
+      return
+    }
+    const channel = client(this.#hass)
+    if (this.#channel !== channel) {
+      this.#unsubscribe?.()
+      this.#channel = channel
+      this.#unsubscribe = channel.subscribe((view,error) => this.#receive(view,error))
+    }
+  }
+
+  #t(key) {
+    const language = resolveLanguage(this.#config.language,this.#hass?.locale?.language ?? this.#hass?.language)
+    return translations[language][key] ?? key
+  }
+
+  #btn(action,key,symbol,attributes = '') {
+    return `<button type="button" data-action="${action}" ${attributes}
+      ${this.#busy || this.#preview || this.#error ? 'disabled' : ''}>${icon(symbol)}${escape(this.#t(key))}</button>`
+  }
+
+  #zone() {
+    return this.#view?.zones.find(zone => zone.id === String(this.#config.zone_id))
+  }
+
+  #scope(zone) {return this.isZone ? zone?.lock ?? {} : this.#view.global}
+
+  #active(pause) {return pause?.until > Date.now() + this.#offset}
+
+  #locks(zone,controls) {
+    const scope = this.#scope(zone)
+    const pause = scope.pause
+    const chosen = this.#reason ?? pause?.reason ?? 'service'
+    const toggles = scopeButtons.map(([feature,label,symbol]) => {
+      const enabled = scope[feature] !== false
+      return controls ? this.#btn('flag',label,symbol,`data-value="${feature}" aria-pressed="${enabled}"`) :
+        `<span class="pill">${icon(symbol)}${escape(this.#t(label))} · ${escape(this.#t(enabled ? 'enabled' : 'disabled'))}</span>`
+    }).join('')
+    const durations = [[4,'pause4Hours'],[8,'pause8Hours'],[24,'pause1Day']]
+      .map(([hours,label]) => this.#btn('timer',label,'timer-outline',`data-value="${hours}"`)).join('')
+    return `<section class="group" aria-label="${escape(this.#t(this.isZone ? 'zoneLocks' : 'globalLocks'))}">
+      <div class="actions">${toggles}</div>
+      ${controls ? `<div class="actions"><label><span class="muted">${escape(this.#t('temporaryPause'))}</span>
+        <select id="reason" ${this.#preview || this.#busy ? 'disabled' : ''}>
+          ${['service','cleaning','other'].map(reason =>
+            `<option value="${reason}" ${reason === chosen ? 'selected' : ''}>${escape(this.#t('pause-' + reason))}</option>`).join('')}
+        </select></label>${durations}</div>` : ''}
+      ${pause ? `<div class="timer tile" data-until="${pause.until}" data-start="${pause.startedAt}" ${this.#active(pause) ? '' : 'hidden'}>
+        <div class="row split"><span>${escape(this.#t('pause-' + pause.reason))} · <strong data-remaining></strong></span>
+          ${controls ? this.#btn('timer','resumeLock','play','data-value="0"') : ''}</div>
+        <progress max="${pause.until - pause.startedAt}" aria-label="${escape(this.#t('pauseElapsed'))}"></progress></div>` : ''}
+    </section>`
+  }
+
+  #system(controls) {
+    const view = this.#view
+    return `${controls ? `<div class="actions group-top">
+      ${this.#btn('arm',view.armed ? 'pause' : 'enable',view.armed ? 'pause' : 'play')}
+      ${['day','night'].map(scene => this.#btn('scene',scene,scene === 'day' ? 'white-balance-sunny' : 'weather-night',
+        `data-value="${scene}" ${!view.connected || !view.scene || view.scene === scene ? 'disabled' : ''}`)).join('')}
+    </div>` : ''}${this.#locks(undefined,controls)}
+    ${controls ? `<div class="group"><strong>${escape(this.#t('widgetAllSystemBlinds'))}</strong>
+      ${this.#coverControls(view.zones.flatMap(zone => zone.blinds),'all')}</div>` : ''}
+    ${!view.helperEnabled ? `<p class="warning">${escape(this.#t('widgetHelperOff'))}</p>` : ''}
+    ${view.result ? `<p class="muted">${escape(this.#t(view.result))}</p>` : ''}
+    ${view.blockedTransition ? `<p class="warning">${escape(view.blockedTransition)}</p>` : ''}
+    <div class="zone-list">${view.zones.map(zone => {
+      const positions = zone.blinds.filter(blind => Number.isFinite(blind.position))
+        .map(blind => `${blind.name} ${blind.position}%`)
+      const blocked = this.#active(zone.lock.pause) || zone.lock.enabled === false || !zone.enabled
+      return `<article class="tile"><div class="row split"><h3>${escape(zone.name)}</h3>
+        ${positions.length ? `<span class="muted">${escape(positions.join(' · '))}</span>` : ''}</div>
+        ${blocked ? `<span class="pill">${escape(this.#t(this.#active(zone.lock.pause) ? 'paused' : 'disabled'))}</span>` : ''}
+        ${zone.reason ? `<p class="muted">${escape(zone.reason)}</p>` : ''}</article>`
+    }).join('') || `<p class="muted">${escape(this.#t('widgetNoZones'))}</p>`}</div>`
+  }
+
+  #coverControls(blinds,index) {
+    return `<div class="cover-controls" aria-label="${escape(this.#t(index === 'all' ? this.isZone ? 'widgetAllBlinds' : 'widgetAllSystemBlinds' : 'widgetManual'))}">
+      ${['open','stop','close'].map(action =>
+        this.#btn('cover','widget' + action[0].toUpperCase() + action.slice(1),moveIcon(blinds,action),
+          `data-value="${action}" data-cover="${index}" ${!this.#view.connected ||
+            !blinds.some(blind => operation(blind,action)) ? 'disabled' : ''}`)).join('')}</div>`
+  }
+
+  #zoneView(zone,controls) {
+    const global = this.#view.global
+    const inherited = global.enabled === false ? this.#t('globalAutomationOff') :
+      this.#active(global.pause) ? this.#t('globalTimedPause') :
+        scopeButtons.slice(1).filter(([feature]) => global[feature] === false).map(([,label]) => this.#t(label)).join(' · ')
+    return `${inherited ? `<p class="warning">${escape(this.#t('inheritedLocks'))} · ${escape(inherited)}</p>` : ''}
+      ${zone.reason ? `<p class="muted">${escape(zone.reason)}</p>` : ''}
+      ${this.#locks(zone,controls)}${controls ? `<div class="group"><strong>${escape(this.#t('widgetAllBlinds'))}</strong>
+        ${this.#coverControls(zone.blinds,'all')}</div>` : ''}
+      <div class="covers">${zone.blinds.map((blind,i) => {
+        const position = blind.position === undefined ? '—' : blind.position + '%'
+        const target = blind.target === undefined ? '—' : blind.target + '%'
+        return `<article class="tile cover">
+          <blind-visual role="img" aria-label="${escape(this.#t('closedness') + ' ' + position)}"
+            appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}"
+            position="${escape(blind.position)}" target="${escape(blind.target)}"></blind-visual>
+          <div class="cover-details"><h3>${escape(blind.name)}</h3>
+            <span class="muted">${escape(this.#t('live'))} ${position} · ${escape(this.#t('target'))} ${target}</span>
+            ${blind.status ? `<span class="muted">${escape(this.#t(blind.status))}</span>` : ''}
+            ${blind.reason ? `<p class="muted">${escape(blind.reason)}</p>` : ''}
+          </div>${controls ? this.#coverControls([blind],i) : ''}</article>`
+      }).join('')}</div>`
+  }
+
+  #render() {
+    const view = this.#view
+    const zone = this.#zone()
+    const active = this.shadowRoot.activeElement
+    const controls = this.#config.controls !== false
+    const defaultTitle = this.isZone ? zone?.name ?? this.#t('widgetZone') : 'Automatic Blinds'
+    let contents
+    if (this.#error) {
+      contents = `<p class="warning">${escape(this.#t('widgetSetupRequired'))}</p><small>${escape(this.#error.message)}</small>`
+    } else if (!this.#preview && this.#hass?.user?.is_admin === false) {
+      contents = `<p class="warning">${escape(this.#t('widgetAdmin'))}</p>`
+    } else if (!view) {
+      contents = `<p class="muted">${escape(this.#t('widgetConnecting'))}</p>`
+    } else if (this.isZone) {
+      contents = zone ? this.#zoneView(zone,controls) : `<p class="warning">${escape(this.#t('widgetZoneMissing'))}</p>`
+    } else contents = this.#system(controls)
+    const activeState = view?.armed && view.global.enabled !== false && !this.#active(view.global.pause)
+    this.shadowRoot.innerHTML = `<ha-card><header><h2>${escape(this.#config.title ?? defaultTitle)}</h2>
+      ${view ? `<div class="pills">
+        <span class="pill">${escape(this.#t(view.connected ? activeState ? 'active' : 'paused' : 'disconnected'))}</span>
+        ${zone?.enabled === false ? `<span class="pill">${escape(this.#t('disabled'))}</span>` : ''}
+        ${view.scene ? `<span class="pill">${escape(this.#t(view.scene))}</span>` : ''}</div>` : ''}</header>
+      ${contents}${this.#message ? `<p class="warning" role="status">${escape(this.#message)}</p>` : ''}</ha-card>`
+    if (active?.id === 'reason') this.shadowRoot.querySelector('#reason')?.focus({preventScroll:true})
+    if (active?.dataset.action) {
+      for (const button of this.shadowRoot.querySelectorAll('button[data-action]')) {
+        if (['action','value','cover'].every(key => button.dataset[key] === active.dataset[key])) {
+          button.focus({preventScroll:true})
+          break
+        }
+      }
+    }
+    this.#updateTimer()
+  }
+
+  #updateTimer() {
+    const timer = this.shadowRoot.querySelector('.timer')
+    if (!timer) return
+    const now = Date.now() + this.#offset
+    const until = Number(timer.dataset.until)
+    const elapsed = Math.max(0,now - Number(timer.dataset.start))
+    const remaining = Math.max(0,Math.ceil((until - now) / 1000))
+    timer.hidden = remaining === 0
+    timer.querySelector('[data-remaining]').textContent = [
+      Math.floor(remaining / 3600), Math.floor(remaining / 60) % 60, remaining % 60,
+    ].map(time => String(time).padStart(2,'0')).join(':')
+    timer.querySelector('progress').value = elapsed
+  }
+
+  async #action({action,value,cover}) {
+    if (this.#busy || this.#preview || this.#error || !this.#view || this.#config.controls === false) return
+    if (!this.#hass?.user?.is_admin) return
+    const zone = this.#zone()
+    this.#busy = true
+    this.#message = null
+    this.#render()
+    const control = (action,data) => this.#hass.callWS({type:'automatic_blinds/control',action,data})
+    try {
+      if (action === 'arm' && !this.isZone) {
+        this.#channel.publish(await control('arm',{armed:!this.#view.armed}))
+      } else if (action === 'scene' && !this.isZone && this.#view.connected &&
+          this.#view.sceneId && ['day','night'].includes(value)) {
+        await this.#hass.callService('input_boolean',value === 'day' ? 'turn_on' : 'turn_off',{entity_id:this.#view.sceneId})
+        await this.#channel.refresh()
+      } else if (action === 'flag' || action === 'timer') {
+        if (this.isZone && !zone) return
+        const scope = this.#scope(zone)
+        const change = action === 'flag' ? {feature:value,enabled:scope[value] === false} :
+          {hours:Number(value),reason:this.#reason ?? scope.pause?.reason ?? 'service'}
+        this.#channel.publish(await control('lock',{zoneId:zone?.id ?? null,...change}))
+      } else if (action === 'cover' && (!this.isZone || zone) && this.#view.connected && ['open','stop','close'].includes(value)) {
+        const blinds = this.isZone ? zone.blinds : this.#view.zones.flatMap(zone => zone.blinds)
+        const targets = cover === 'all' ? blinds : blinds.slice(Number(cover),Number(cover) + 1)
+        const moves = targets.flatMap(blind => {
+          const command = operation(blind,value)
+          if (!command) return []
+          const {service,position} = command
+          return [this.#hass.callService('cover',service,{
+            entity_id:blind.entityId,...(position === undefined ? {} : {position}),
+          })]
+        })
+        const outcomes = await Promise.allSettled(moves)
+        const failures = outcomes.filter(outcome => outcome.status === 'rejected')
+        if (failures.length) throw new Error(failures.map(failure => failure.reason?.message ?? String(failure.reason)).join('; '))
+        await this.#channel.refresh()
+      }
+    } catch (error) {
+      this.#message = error.message ?? String(error)
+    } finally {
+      this.#busy = false
+      this.#render()
+    }
+  }
+}
+
+class BlindsSystemCard extends BlindsCard {}
+class BlindsZoneCard extends BlindsCard {
+  static getStubConfig() {return {zone_id:'living-room'}}
+}
+
+for (const [type,tag,name,description] of [
+  ['automatic-blinds',BlindsSystemCard,'Automatic Blinds','System overview, scenes and global locks.'],
+  ['automatic-blinds-zone',BlindsZoneCard,'Automatic Blinds Zone','Blind positions, manual movements and automation locks for one zone.'],
+]) {
+  if (!customElements.get(type)) customElements.define(type,tag)
+  window.customCards ??= []
+  if (!window.customCards.some(card => card.type === type)) window.customCards.push({type,name,description})
+}

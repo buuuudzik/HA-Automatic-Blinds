@@ -298,3 +298,58 @@ for (const [key,en,pl,de] of lockLabels) {
   Object.assign(translations.pl,{[key]:pl})
   Object.assign(translations.de,{[key]:de})
 }
+
+const widgetLabels = [
+  ['widgets','Widgets','Widżety','Widgets'],
+  ['widgetInstall','Install cards and integration','Zainstaluj karty i integrację','Karten und Integration installieren'],
+  ['widgetEnable','Add to configuration.yaml','Dodaj do configuration.yaml','Zu configuration.yaml hinzufügen'],
+  ['widgetRestart','Restart Home Assistant after enabling the integration.','Po włączeniu integracji uruchom ponownie Home Assistant.','Starte Home Assistant nach der Aktivierung der Integration neu.'],
+  ['widgetResourceTitle','Dashboard resource','Zasób pulpitu','Dashboard-Ressource'],
+  ['widgetCards','Dashboard cards','Karty pulpitu','Dashboard-Karten'],
+  ['widgetResource','Add this URL as a JavaScript module in Dashboard Resources.','Dodaj ten adres jako moduł JavaScript w zasobach pulpitu.','Füge diese URL als JavaScript-Modul in den Dashboard-Ressourcen hinzu.'],
+  ['widgetPaste','Paste the YAML into a manual dashboard card.','Wklej YAML do ręcznie dodanej karty na pulpicie.','Füge das YAML in eine manuelle Dashboard-Karte ein.'],
+  ['widgetSystem','System widget','Widżet systemu','System-Widget'],
+  ['widgetZone','Zone widget','Widżet strefy','Zonen-Widget'],
+  ['widgetAdmin','Cards use the Home Assistant administrator session.','Karty korzystają z sesji administratora Home Assistanta.','Karten verwenden die Home-Assistant-Administratorsitzung.'],
+  ['widgetSetupRequired','Install and enable the Automatic Blinds integration, then restart Home Assistant.','Zainstaluj i włącz integrację Automatic Blinds, a następnie uruchom ponownie Home Assistant.','Installiere und aktiviere die Automatic-Blinds-Integration und starte Home Assistant neu.'],
+  ['widgetNoZones','Configure a zone to generate its card.','Skonfiguruj strefę, aby wygenerować jej kartę.','Konfiguriere eine Zone, um ihre Karte zu erzeugen.'],
+  ['widgetZoneMissing','The configured zone is unavailable.','Skonfigurowana strefa jest niedostępna.','Die konfigurierte Zone ist nicht verfügbar.'],
+  ['widgetCopy','Copy','Kopiuj','Kopieren'],
+  ['widgetCopied','Copied.','Skopiowano.','Kopiert.'],
+  ['widgetPreview','Preview','Podgląd','Vorschau'],
+  ['widgetInstallCurrent','Files are up to date.','Pliki są aktualne.','Dateien sind aktuell.'],
+  ['widgetInstallMissing','Widget files are missing.','Brak plików widżetów.','Widget-Dateien fehlen.'],
+  ['widgetInstallOutdated','Widget files need updating.','Pliki widżetów wymagają aktualizacji.','Widget-Dateien müssen aktualisiert werden.'],
+  ['widgetIntegrationOn','Integration entry is present.','Wpis integracji jest obecny.','Integrationseintrag ist vorhanden.'],
+  ['widgetIntegrationOff','Integration entry is missing.','Brak wpisu integracji.','Integrationseintrag fehlt.'],
+  ['widgetConnecting','Loading widget status…','Wczytywanie stanu widżetu…','Widget-Status wird geladen…'],
+  ['widgetReadOnly','Generate a read-only card','Wygeneruj kartę tylko do podglądu','Schreibgeschützte Karte erzeugen'],
+  ['widgetOpen','Open','Otwórz','Öffnen'],
+  ['widgetStop','Stop','Zatrzymaj','Stopp'],
+  ['widgetClose','Close','Zamknij','Schließen'],
+  ['widgetManual','Manual control','Sterowanie ręczne','Manuelle Steuerung'],
+  ['widgetAllSystemBlinds','All blinds','Wszystkie osłony','Alle Behänge'],
+  ['widgetAllBlinds','All blinds in zone','Wszystkie osłony w strefie','Alle Behänge in der Zone'],
+  ['widgetSelectScene','Request scene','Ustaw scenę','Szene anfordern'],
+  ['widgetHelperOff','Home Assistant automation switch is off.','Przełącznik automatyki Home Assistanta jest wyłączony.','Der Automatisierungsschalter in Home Assistant ist aus.'],
+  ['appearance','Appearance','Wygląd osłony','Aussehen des Behangs'],
+  ['appearance-auto','Automatic by blind type','Automatyczny według typu rolety','Automatisch nach Behangtyp'],
+  ['appearance-roller','Roller blind','Roleta materiałowa','Rollo'],
+  ['appearance-zebra','Day/night roller','Roleta dzień/noc','Tag-Nacht-Rollo'],
+  ['appearance-venetian','Venetian blind','Żaluzja pozioma','Jalousie'],
+  ['appearance-pleated','Pleated blind','Plisa','Plissee'],
+  ['appearance-curtain','Curtain','Zasłona','Vorhang'],
+  ['appearance-shutter','Roller shutter','Roleta zewnętrzna','Rollladen'],
+  ['movement','Closing direction','Kierunek domykania','Schließrichtung'],
+  ['movement-top','Top to bottom (default)','Z góry na dół (domyślnie)','Von oben nach unten (Standard)'],
+  ['movement-bottom','Bottom to top','Z dołu do góry','Von unten nach oben'],
+  ['movement-left','Left to right','Od lewej do prawej','Von links nach rechts'],
+  ['movement-right','Right to left','Od prawej do lewej','Von rechts nach links'],
+  ['movement-split','From both sides toward the center','Od obu boków do środka','Von beiden Seiten zur Mitte'],
+  ['movement-center','From the center toward both sides','Od środka do obu boków','Von der Mitte zu beiden Seiten'],
+]
+for (const [key,en,pl,de] of widgetLabels) {
+  Object.assign(translations.en,{[key]:en})
+  Object.assign(translations.pl,{[key]:pl})
+  Object.assign(translations.de,{[key]:de})
+}

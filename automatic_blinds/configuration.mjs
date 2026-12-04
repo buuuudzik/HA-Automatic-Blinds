@@ -1,3 +1,4 @@
+import {appearances, movements} from './web/blind-visual.js'
 import {CELLS, MAX_IMAGE_LENGTH} from './web/solar-grid.js'
 
 const entityDomains = {
@@ -61,7 +62,9 @@ export function validateConfig(config) {
     }
     for (const blind of zone.blinds) {
       if (!object(blind) || !name(blind.name) || !entity(blind.entityId, 'cover') || used.has(blind.entityId) ||
-          !optionalFlags(blind, ['positionInversed', 'hasDayNightStripes'])) {
+          !optionalFlags(blind, ['positionInversed', 'hasDayNightStripes']) ||
+          (blind.appearance !== undefined && !appearances.includes(blind.appearance)) ||
+          (blind.movement !== undefined && !movements.includes(blind.movement))) {
         throw new Error('Invalid or duplicate blind in zone: ' + zone.name)
       }
       used.add(blind.entityId)

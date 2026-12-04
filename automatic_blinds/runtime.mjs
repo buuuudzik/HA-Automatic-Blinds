@@ -192,6 +192,37 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   schedule()
 
   return {
+    widgetView() {
+      const sceneId = config?.entities.dayNightScene
+      const enabledId = config?.entities.enabledStatus
+      const sceneStateValue = states.get(sceneId)?.state
+      const zones = config?.zones.map((zone,index) => {
+        const summary = data.summary?.zones[index]
+        return {
+          id:String(zone.id), name:zone.name, enabled:zone.enabled !== false,
+          lock:zoneLock(zone) ?? {}, shade:summary?.shade, reason:summary?.reason ?? summary?.sunInWindow,
+          blinds:zone.blinds.map(blind => {
+            const state = states.get(blind.entityId)
+            const position = state?.attributes?.current_position
+            const decision = summary?.blinds.find(item => item.entityId === blind.entityId)
+            return {
+              name:blind.name, entityId:blind.entityId, positionInversed:Boolean(blind.positionInversed),
+              appearance:blind.appearance, movement:blind.movement, hasDayNightStripes:blind.hasDayNightStripes,
+              state:state?.state ?? 'unavailable', supportedFeatures:state?.attributes?.supported_features,
+              position:Number.isFinite(position) ? fromDevicePosition(blind,position) : undefined,
+              target:decision?.target, status:decision?.status, reason:decision?.reason,
+            }
+          }),
+        }
+      }) ?? []
+      return {
+        connected, armed:data.armed, clockAt:now(), timeZone, global:data.locks.global,
+        helperEnabled:!enabledId || states.get(enabledId)?.state === 'on',
+        scene:sceneState(sceneStateValue) ? sceneStateValue === 'on' ? 'day' : 'night' : null,
+        sceneId, latest:data.summary?.at, result:data.summary?.result,
+        blockedTransition:data.summary?.blockedTransition, zones,
+      }
+    },
     configuration() { return {config:data.config, configRevision} },
     status({includeConfig = true} = {}) {
       const inputs = config ? Object.fromEntries(Object.keys(config.entitiesIndex).map(id => [id, states.get(id) ?? null])) : {}

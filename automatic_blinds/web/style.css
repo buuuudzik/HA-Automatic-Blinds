@@ -183,3 +183,21 @@ td:first-child { white-space: nowrap; }
 .lock-countdown .zone-head span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; font-size: .82rem; }
 .lock-remaining { font-size: .88rem; font-variant-numeric: tabular-nums; }
 .lock-countdown progress { display: block; width: 100%; height: .45rem; margin-top: .3rem; accent-color: var(--amber); }
+
+#widgets { display: grid; gap: 14px; min-width: 0; }
+.widget-steps, .widget-cards { display: grid; gap: .75rem; margin-top: .65rem; }
+.widget-steps { grid-template-columns: repeat(auto-fit,minmax(min(230px,100%),1fr)); }
+.widget-cards { grid-template-columns: repeat(auto-fit,minmax(min(320px,100%),1fr)); }
+.widget-step { display: grid; align-content: start; justify-items: start; gap: .5rem; min-width: 0; padding: .7rem; border: 1px solid var(--line); border-radius: 9px; }
+.widget-step > automatic-blinds, .widget-step > automatic-blinds-zone { width: 100%; }
+.widget-step > .editor-field { width: 100%; max-width: 21rem; }
+.widget-snippet { display: flex; flex-wrap: wrap; align-items: start; gap: .35rem; min-width: 0; max-width: 100%; }
+.widget-snippet pre { margin: 0; padding: .4rem .55rem; background: var(--bg); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.widget-step button { min-height: 2rem; padding: .3rem .6rem; }
+.blind-visual-row { display: grid; grid-template-columns: 90px minmax(0,1fr); align-items: center; gap: .55rem; padding-block: .35rem .15rem; }
+.blind-visual-row .reading { flex-wrap: wrap; gap: .25rem .4rem; margin: 0; }
+.blind-visual-row .reading meter { flex-basis: 100%; order: 2; }
+blind-visual { display: block; min-width: 0; }
+blind-visual canvas { display: block; width: 100%; height: auto; }
+.editor-blind-preview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+.editor-blind-preview blind-visual { width: 106px; }

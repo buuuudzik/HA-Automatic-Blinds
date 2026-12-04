@@ -1,6 +1,6 @@
 name: Automatic Blinds
 url: https://github.com/buuuudzik/HA-Automatic-Blinds
-version: "0.3.0"
+version: "0.4.0"
 slug: automatic_blinds
 description: Day and night scenes, solar shading and blind control history
 arch:
@@ -13,3 +13,6 @@ ingress_port: 8099
 panel_title: Automatic Blinds
 panel_icon: mdi:blinds
 panel_admin: true
+map:
+  - type: homeassistant_config
+    read_only: false

@@ -1,3 +1,5 @@
+import {createWidgetSetup} from './widget-setup.js'
+import {visualAppearance} from './blind-visual.js'
 import {createSolarMap, drawZonePreview, solarRangeLabel} from './solar-map.js'
 import {MAX_CONFIG_BYTES} from './solar-grid.js'
 import {createConfigEditor} from './config-editor.js'
@@ -48,6 +50,7 @@ const heading = (key, symbol = key) => `<h2>${icon(symbol)}${escape(t(key))}</h2
 const card = (key,value,symbol = key) => `<article class="metric"><span>${icon(symbol)}${escape(t(key))}</span><strong>${escape(value)}</strong></article>`
 const empty = key => `<p class="muted">${escape(t(key))}</p>`
 const editorRoot = document.querySelector('#config-editor')
+const widgets = createWidgetSetup(document.querySelector('#widgets'),{t,escape,icon,notify:message})
 const mapDialog = document.querySelector('#solar-map')
 const mapEditor = createSolarMap(mapDialog,{t,escape,icon})
 const mapEnvironment = () => {
@@ -206,8 +209,12 @@ function overview() {
       const meter = current === undefined ? '' : `<meter min="0" max="100" value="${escape(current)}" aria-label="${escape(t('closedness'))}"></meter>`
       return `<article class="blind"><div class="blind-head"><div><h3>${icon('blinds')}${escape(blind.name)}</h3><span class="entity">${escape(blind.entityId)}</span></div>
         ${last ? pill(last.status, last.status === 'manual-lock' ? 'amber' : '') : ''}</div>
-        <div class="reading"><span>${escape(t('live'))} <strong>${escape(percent(current))}</strong></span>
-        ${meter}<span>${escape(t('target'))} <strong>${escape(percent(last?.target))}</strong></span></div>
+        <div class="blind-visual-row">
+          <blind-visual role="img" aria-label="${escape(t('closedness') + ' ' + percent(current))}"
+            appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}"
+            position="${escape(current ?? '')}" target="${escape(last?.target ?? '')}"></blind-visual>
+          <div class="reading"><span>${escape(t('live'))} <strong>${escape(percent(current))}</strong></span>
+        ${meter}<span>${escape(t('target'))} <strong>${escape(percent(last?.target))}</strong></span></div></div>
         ${last ? `<p class="muted">${escape(last.reason)}</p>` : ''}</article>`
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
@@ -275,6 +282,8 @@ function render() {
   connection.title = data?.connectionError || t(connectionState)
   document.querySelector('#tabs').setAttribute('aria-label',t('views'))
   if (!data) return
+  if (tab === 'widgets') widgets.show(language)
+  else widgets.hide()
   editorRoot.hidden = tab !== 'configuration'
   if (!editorRoot.hidden) editor.update(data.config,language,busy || readingFile,mapEnvironment())
   const dropZone = view.querySelector('#backup-drop')
@@ -282,7 +291,7 @@ function render() {
   const checksOpen = view.querySelector('#checks')?.open
   const scroll = [...view.querySelectorAll('.table-wrap')].map(table => [table.scrollLeft,table.scrollTop])
   view.innerHTML = (data.storageError ? `<p class="notice">${escape(data.storageError)}</p>` : '') +
-    {overview,history,logs,configuration}[tab]()
+    {overview,history,logs,configuration,widgets:() => ''}[tab]()
   const replacement = view.querySelector('#backup-drop')
   if (dropZone && replacement && dropZone.dataset.disabled === replacement.dataset.disabled &&
       dropZone.querySelector('#backup-drop-label').textContent === replacement.querySelector('#backup-drop-label').textContent) {
@@ -483,6 +492,7 @@ async function poll() {
         render()
       }
       await refresh()
+      if (tab === 'widgets') await widgets.refresh()
     }
   } catch (error) {
     message(error.message,true)

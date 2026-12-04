@@ -3,12 +3,17 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY core ./core
+COPY cards ./cards
+COPY web/translations.js web/blind-visual.js ./web/
 COPY web/solar-grid.js ./web/solar-grid.js
 RUN npm run build
 
 FROM node:24-alpine
 WORKDIR /app
-COPY configuration.mjs home-assistant.mjs runtime.mjs server.mjs ./
+COPY *.mjs ./
 COPY web ./web
 COPY --from=build /app/core.mjs ./
+COPY --from=build /app/web/automatic-blinds-cards.js ./web/
+COPY --from=build /app/node_modules/yaml ./node_modules/yaml
+COPY custom_components ./custom_components
 CMD ["node", "server.mjs"]

@@ -1,3 +1,5 @@
+import {appearances, movements, visualAppearance} from './blind-visual.js'
+
 const entities = {
   enabledStatus:'input_boolean', sunStatus:'sun', temperature:'sensor',
   dayNightScene:'input_boolean', daySceneHour:'input_datetime',
@@ -28,6 +30,9 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     field(path,label,value,`type="number" step="any" ${required ? 'required' : ''}`)
   const check = (path,label,checked) => `<label class="editor-check">
     <input data-path="${path}" type="checkbox" ${checked ? 'checked' : ''}>${escape(t(label))}</label>`
+  const choices = (path,label,options,selected) => `<label class="editor-field">${escape(t(label))}
+    <select data-path="${path}">${options.map(([value,key]) =>
+      `<option value="${value}" ${value === selected ? 'selected' : ''}>${escape(t(key))}</option>`).join('')}</select></label>`
   const action = (name,label,symbol,path = '') => `<button type="button" data-edit="${name}" data-item="${path}">
     ${icon(symbol)}${escape(t(label))}</button>`
   const title = (label,symbol) => `<h2>${icon(symbol)}${escape(t(label))}</h2>`
@@ -100,10 +105,16 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             ${field(key + '.name','blindName',blind.name,'required')}
             ${field(key + '.entityId','entity',blind.entityId,'required pattern="cover[.][a-z0-9_]+" placeholder="cover.example"')}
             ${field(key + '.deviceType','deviceType',blind.deviceType)}
+            ${choices(key + '.appearance','appearance',[['','appearance-auto'],...appearances.map(value => [value,'appearance-' + value])],blind.appearance ?? '')}
+            ${choices(key + '.movement','movement',movements.map(value => [value,'movement-' + value]),blind.movement ?? 'top')}
             ${check(key + '.positionInversed','positionInversed',blind.positionInversed)}
             ${check(key + '.hasDayNightStripes','hasDayNightStripes',blind.hasDayNightStripes)}
           </div>
-          ${zone.blinds.length > 1 ? action('remove','removeBlind','trash',key) : ''}
+          <div class="editor-blind-preview">
+            <blind-visual data-blind-preview="${key}" aria-label="${escape(t('widgetPreview'))}" role="img"
+              appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}" position="58"></blind-visual>
+            ${zone.blinds.length > 1 ? action('remove','removeBlind','trash',key) : ''}
+          </div>
         </div>`
       }).join('')}</div>
     </section>`
@@ -143,12 +154,17 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     }
     const value = input.type === 'checkbox' ? input.checked :
       input.type === 'number' && input.value !== '' ? input.valueAsNumber :
-      input.tagName === 'SELECT' && input.value !== '' ? input.value === 'true' : input.value
+      input.tagName === 'SELECT' && key === 'logging' && input.value !== '' ? input.value === 'true' : input.value
     if (value === '') delete parent[key]
     else parent[key] = value
     dirty = true
     updateButtons()
     if (path.includes('.sunConfig.')) repaintPreviews(path.split('.')[1])
+    if (['appearance','movement','hasDayNightStripes'].includes(key)) {
+      const preview = root.querySelector(`[data-blind-preview="${path.slice(0,path.lastIndexOf('.'))}"]`)
+      preview?.setAttribute('appearance',visualAppearance(parent))
+      preview?.setAttribute('movement',parent.movement ?? 'top')
+    }
   })
 
   root.addEventListener('click',event => {

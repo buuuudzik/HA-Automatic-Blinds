@@ -1,0 +1,9 @@
+{
+  "domain": "automatic_blinds",
+  "name": "Automatic Blinds",
+  "documentation": "https://github.com/buuuudzik/HA-Automatic-Blinds",
+  "dependencies": ["websocket_api"],
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "version": "0.4.0"
+}
