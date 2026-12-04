@@ -12,24 +12,82 @@ Home Assistant app for day/night scenes and solar shading. The ingress panel sho
 
 ## Screenshots
 
-The English interface shown with sample zones and readings.
+The English interface shown with sample zones, control decisions and sensor readings.
 
-![Overview with live and target blind positions, solar minimaps, and automation controls](screenshots/en/overview.png)
+### Overview
+
+Compare each blind’s current and target position, check why a room is shading and control individual zones.
+
+![Overview with blind positions, solar minimaps and automation controls](screenshots/en/overview.png)
 
 <details>
-<summary>Solar map, today's sunlight and weather conditions</summary>
-
-### Solar map
-
-![Solar map with yellow, orange and red shading cells and controls for simulating the Sun](screenshots/en/solar-map.png)
-
-### Sun today
-
-![Daily timeline of direct sunlight and glare levels for four rooms](screenshots/en/sun-today.png)
+<summary>Conditions, Sun today and the solar map</summary>
 
 ### Conditions
 
-![Outdoor readings, a chart of porch illuminance and a six-hour weather forecast](screenshots/en/conditions.png)
+See how porch brightness changes over time and compare the readings with the next six hours of weather.
+
+![Conditions tab with outdoor readings, a brightness chart and an hourly forecast](screenshots/en/conditions.png)
+
+### Sun today
+
+Choose a meeting window and compare the expected glare and suggested blind closedness in each room.
+
+![Sun today tab comparing direct sunlight and glare levels for four rooms](screenshots/en/sun-today.png)
+
+### Solar map
+
+See which parts of the sky trigger shading. Recreate a glare event by date and time or by azimuth and elevation.
+
+![Solar map with yellow, orange and red shading cells and position simulation controls](screenshots/en/solar-map.png)
+
+</details>
+
+<details>
+<summary>Activity, Widgets and 360° photos</summary>
+
+### Activity · Control history
+
+Filter commands by date, entity or result. Each row shows the requested position and why it was chosen.
+
+![Control history with scheduled and manual movements accepted by Home Assistant](screenshots/en/control-history.png)
+
+### Activity · Logs
+
+Trace automation decisions and troubleshoot device or connection events.
+
+![Logs with timestamps, source filters and messages about sample movements](screenshots/en/logs.png)
+
+### Widgets
+
+Preview system and room cards, then copy their YAML into a Home Assistant dashboard.
+
+![Widget setup with dashboard resources, copyable YAML and two card previews](screenshots/en/widgets.png)
+
+### 360° photos
+
+Load a panorama, align north and convert it into a sky map with solar paths to use as a window background.
+
+![360-degree photo converter showing the source panorama and circular sky map](screenshots/en/photos-360.png)
+
+Sample panorama by ambientCG / Lennart Demes, [CC0 via Wikimedia Commons](https://commons.wikimedia.org/wiki/File:DaySkyHDRI041A_16K-TONEMAPPED.jpg).
+
+</details>
+
+<details>
+<summary>Settings and Guide</summary>
+
+### Settings
+
+Edit shared automation settings and choose Home Assistant entities independently of the zone editor.
+
+![General settings with scene grouping, solar controls and entity fields](screenshots/en/settings.png)
+
+### Guide
+
+Set up a first blind step by step and explore worked examples for office glare, winter solar heating, patio doors and passing clouds.
+
+![Guide with first setup steps and four example room scenarios](screenshots/en/guide.png)
 
 </details>
 
