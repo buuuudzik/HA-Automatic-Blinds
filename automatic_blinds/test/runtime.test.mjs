@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {once} from 'node:events'
@@ -36,8 +36,8 @@ function fixture(t) {
     await runtime.stop()
     rmSync(temp,{recursive:true,force:true})
   })
-  const snapshot = ({scene = 'on', position = 100, coverUpdated, elevation = 33, extra = []} = {}) => listeners.snapshot([
-    state(entities.dayNightScene,scene), state(entities.enabledStatus,'on'),
+  const snapshot = ({scene = 'on', position = 100, coverUpdated, sceneUpdated, elevation = 33, extra = []} = {}) => listeners.snapshot([
+    state(entities.dayNightScene,scene,{},sceneUpdated), state(entities.enabledStatus,'on'),
     state(entities.sunStatus,'above_horizon',{azimuth:180,elevation}),
     state(entities.daySceneHour,'07:30:00'), state(entities.nightSceneHour,'21:00:00'),
     state(entities.temperature,'24'), state(entities.weather,'sunny'),
@@ -306,7 +306,7 @@ test('verified external movement survives restart and expires two hours from the
   assert.equal(restarted.status().summary.zones[0].blinds[0].lockedUntil,undefined)
 })
 
-test('contextless movement away from the app target is external and a scene can clear its lock',async t => {
+test('contextless movement away from the app target is external and the day scene can clear its lock',async t => {
   const {runtime,snapshot,coverChange,sceneChange,setTime} = fixture(t)
   snapshot({position:90})
   await runtime.import(config)
@@ -319,6 +319,9 @@ test('contextless movement away from the app target is external and a scene can 
   assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
 
   sceneChange('on','off')
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+  sceneChange('off','on')
   await runtime.evaluate()
   assert.equal(runtime.status().history[0].trigger,'scene-change')
   assert.equal(runtime.status().history[0].status,'accepted')
@@ -422,4 +425,103 @@ test('night retry respects manual movement and zone and global night locks',asyn
   await runtime.evaluate()
   assert.equal(calls.length,1)
   assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+})
+
+test('night scene leaves an active manual override and closes at its expiry',async t => {
+  const {runtime,calls,snapshot,sceneChange,setTime,coverChange} = fixture(t)
+  snapshot({position:65})
+  await runtime.import(config)
+  await runtime.arm(true)
+  coverChange(100,{context:{id:'manual',user_id:'resident'}})
+  setTime(at + 60_000)
+  sceneChange('on','off')
+  await runtime.evaluate()
+  assert.equal(calls.length,0)
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+
+  setTime(at + 2 * 3600000 - 1)
+  await runtime.evaluate()
+  assert.equal(calls.length,0)
+  setTime(at + 2 * 3600000)
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].target.entity_id,cover)
+  assert.equal(calls[0].service_data.position,0)
+  assert.equal(runtime.status().history[0].trigger,'night-manual-expiry')
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+})
+
+test('reconnect recovers a known old closure once and leaves an already confirmed blind alone',async t => {
+  const {runtime,calls,snapshot,sceneChange,setTime,start} = fixture(t)
+  const other = 'cover.closed_on_night'
+  const extra = [state(other,'closed',{current_position:0,supported_features:4})]
+  const input = structuredClone(config)
+  input.zones[0].blinds.push({name:'Other',entityId:other,positionInversed:true})
+  snapshot({extra})
+  await runtime.import(input)
+  await runtime.arm(true)
+  sceneChange('on','off')
+  await runtime.evaluate()
+  assert.equal(calls.length,2)
+
+  setTime(at + 25 * 60_000)
+  const restarted = start()
+  t.after(() => restarted.stop())
+  snapshot({scene:'off',sceneUpdated:at,extra})
+  await restarted.evaluate()
+  assert.equal(calls.length,3)
+  assert.equal(calls[2].target.entity_id,cover)
+  assert.equal(restarted.status().history[0].trigger,'night-recovery')
+  await restarted.evaluate()
+  assert.equal(calls.length,3)
+})
+
+test('single-blind close is restricted to that blind and validates zone membership',async t => {
+  const {runtime,calls,snapshot} = fixture(t)
+  const other = 'cover.neighbor'
+  const input = structuredClone(config)
+  input.zones.push({id:'other',name:'Other',blinds:[{name:'Neighbor',entityId:other}]})
+  snapshot({scene:'off',extra:[state(other,'open',{current_position:20})]})
+  await runtime.import(input)
+  assert.deepEqual(await runtime.moveZone({zoneId:'living-room',action:'close',entityId:cover}),{accepted:1,total:1})
+  assert.equal(calls[0].target.entity_id,cover)
+  assert.equal(calls[0].service_data.position,0)
+  await assert.rejects(runtime.moveZone({zoneId:'living-room',action:'close',entityId:other}),/Unknown blind in zone/)
+  assert.equal(calls.length,1)
+})
+
+test('the expiry timer closes a blind between normal minute checks',async t => {
+  const temp = mkdtempSync(join(tmpdir(),'automatic-blinds-expiry-'))
+  const file = join(temp,'state.json')
+  const night = Date.parse('2026-07-12T19:01:00Z')
+  const clockStart = Date.now()
+  const deadline = night + 150
+  writeFileSync(file,JSON.stringify({config,armed:true,manualMoves:{[cover]:deadline - 2*3600000}}))
+  let call
+  const commanded = new Promise(resolve => {call = resolve})
+  const ha = {
+    connect({snapshot}) {
+      snapshot([
+        state(entities.dayNightScene,'off',{},night - 60_000),
+        state(entities.enabledStatus,'on'),
+        state(cover,'open',{current_position:100}),
+      ],'Europe/Warsaw')
+      return () => {}
+    },
+    call(type,payload) {call(payload); return Promise.resolve()},
+  }
+  const runtime = createRuntime({ha,file,now:() => night + Date.now() - clockStart,consoleLog:() => {}})
+  t.after(async () => {await runtime.stop();rmSync(temp,{recursive:true,force:true})})
+  let timeout
+  try {
+    const payload = await Promise.race([commanded,new Promise((_,reject) => {
+      timeout = setTimeout(() => reject(new Error('Manual expiry did not trigger a close')),2000)
+    })])
+    assert.equal(payload.target.entity_id,cover)
+    assert.equal(payload.service_data.position,0)
+    assert.ok(Date.now() - clockStart >= 150)
+  } finally {
+    clearTimeout(timeout)
+  }
 })

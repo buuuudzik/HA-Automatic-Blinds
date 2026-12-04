@@ -216,7 +216,9 @@ function overview() {
             position="${escape(current ?? '')}" target="${escape(last?.target ?? '')}"></blind-visual>
           <div class="reading"><span>${escape(t('live'))} <strong>${escape(percent(current))}</strong></span>
         ${meter}<span>${escape(t('target'))} <strong>${escape(percent(last?.target))}</strong></span></div></div>
-        ${last ? `<p class="muted">${escape(t(last.reason))}</p>` : ''}</article>`
+        ${last ? `<p class="muted">${escape(t(last.reason))}</p>` : ''}
+        ${scene === 'off' && current < 99 ? button('blind-close','closeOne','blinds',
+          `data-zone="${index}" data-entity="${escape(blind.entityId)}" ${!data.connected ? 'disabled' : ''}`) : ''}</article>`
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
       ${zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
@@ -307,7 +309,8 @@ function render() {
   if (checksOpen && view.querySelector('#checks')) view.querySelector('#checks').open = true
   if (focused?.dataset.action) {
     const locator = `[data-action="${focused.dataset.action}"]` +
-      (focused.dataset.zone === undefined ? '' : `[data-zone="${focused.dataset.zone}"]`)
+      (focused.dataset.zone === undefined ? '' : `[data-zone="${focused.dataset.zone}"]`) +
+      (focused.dataset.entity === undefined ? '' : `[data-entity="${CSS.escape(focused.dataset.entity)}"]`)
     view.querySelector(locator)?.focus({preventScroll:true})
   }
   if (tab === 'overview' && data.config) {
@@ -422,9 +425,11 @@ view.addEventListener('click',event => {
   const action = event.target.closest('button')?.dataset.action
   if (action === 'arm' && (data.armed || confirm(t('enableConfirm')))) {
     void mutate('control',{armed:!data.armed},'saved')
-  } else if (['zone-open','zone-close','zone-preset'].includes(action)) {
-    const zone = data.config.zones[Number(event.target.closest('button').dataset.zone)]
-    void mutate('zone-movement',{zoneId:String(zone.id),action:action.slice(5)},({accepted,total}) => ({
+  } else if (['zone-open','zone-close','zone-preset','blind-close'].includes(action)) {
+    const control = event.target.closest('button')
+    const zone = data.config.zones[Number(control.dataset.zone)]
+    const request = action === 'blind-close' ? {action:'close',entityId:control.dataset.entity} : {action:action.slice(5)}
+    void mutate('zone-movement',{zoneId:String(zone.id),...request},({accepted,total}) => ({
       text:t('zoneMovementResult').replace('{accepted}',accepted).replace('{total}',total),
       warning:accepted !== total,
     }))

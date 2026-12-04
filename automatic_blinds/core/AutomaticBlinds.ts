@@ -338,6 +338,10 @@ export class AutomaticBlinds {
           return;
         }
         const lockUntil = this.getManualLockUntil(blind, now);
+        if (scene === "night" && lockUntil !== undefined) {
+          zoneSummary.blinds.push(this.nightBlind(blind,now,"Night scene: target is fully closed",false).summary);
+          return;
+        }
         commands.push(this.positionCommand(blind, closedness));
         zoneSummary.blinds.push({
           name: blind.name,
