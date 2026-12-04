@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {cameraFrame,convertSky,legacyElevation,radialModel,skyRay,sourceProjection,validateElevation} from '../web/photo-projection.js'
+import {cameraBearing,cameraFrame,convertSky,legacyElevation,perspectiveBearing,radialModel,renderPerspective,skyRay,skySource,sourceProjection,validateElevation} from '../web/photo-projection.js'
 
 const settings = {format:'fisheye',lens:'equidistant',diameter:1,centerX:.5,centerY:.5,
   fov:180,tilt:0,roll:0,azimuth:0,mirrored:false}
@@ -56,4 +56,17 @@ test('the legacy elevation table is declarative, validated and sampled in the ri
   const corrected = convertSky(source,size,{...settings,elevation:legacyElevation})
   const pixel = (35*size+48)*4
   assert.ok(corrected.data[pixel] < plain.data[pixel], 'Lower apparent elevation samples farther toward the northern rim')
+})
+
+test('perspective axes follow the viewing angles and reuse the map calibration',() => {
+  pointNear(perspectiveBearing({yaw:90,pitch:25,fov:80},0,0),[90,25])
+  pointNear(perspectiveBearing({yaw:0,pitch:0,fov:80},1,0),[40,0])
+  pointNear(perspectiveBearing({yaw:0,pitch:0,fov:80},0,1),[0,40])
+  const source = {width:200,height:100,data:new Uint8ClampedArray(200 * 100 * 4).fill(100)}
+  const sky = skySource(source,{...settings,format:'panorama'})
+  pointNear(cameraBearing(sky.frame,skyRay(sky.frame,Math.PI / 2,Math.PI / 6)),[90,30])
+  const before = renderPerspective(sky,5,{yaw:179,pitch:0,fov:80})
+  const after = renderPerspective(sky,5,{yaw:-181,pitch:0,fov:80})
+  assert.deepEqual(before,after)
+  assert.equal(after[(5*2+2)*4+3],255)
 })

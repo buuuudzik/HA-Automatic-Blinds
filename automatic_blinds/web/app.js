@@ -309,7 +309,7 @@ function render() {
   if (!data) return
   if (tab === 'widgets') widgets.show(language)
   else widgets.hide()
-  if (tab === 'photos') converter.show(language,data.config?.zones ?? [])
+  if (tab === 'photos') converter.show(language,data.config?.zones ?? [],data.location)
   else converter.hide()
   editorRoot.hidden = tab !== 'configuration'
   if (!editorRoot.hidden) editor.update(data.config,language,busy || readingFile,mapEnvironment())

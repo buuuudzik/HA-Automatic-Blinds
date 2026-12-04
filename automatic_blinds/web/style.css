@@ -230,3 +230,11 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 }
 .photo-calibration p { margin-block: .6rem; }
 .photo-save { margin-top: .65rem; }
+
+#photo-viewer { cursor: grab; touch-action: none; }
+#photo-viewer:focus-visible { outline-offset: -3px; }
+#photo-viewer.dragging { cursor: grabbing; }
+#photo-viewer.mark-north:not(.dragging) { cursor: crosshair; }
+.photo-viewer-arrows { display: flex; flex-wrap: wrap; gap: .3rem; }
+.photo-viewer-arrows button { min-width: 2rem; min-height: 2rem; padding: .2rem .55rem; }
+#photo-viewer-direction { font-variant-numeric: tabular-nums; }

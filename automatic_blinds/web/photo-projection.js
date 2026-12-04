@@ -180,17 +180,70 @@ export function skyRay(frame,azimuth,elevation) {
   return frame.up.map((z,i) => z * up + frame.north[i] * north + frame.east[i] * east)
 }
 
-export function convertSky(source,size,settings) {
+export function cameraBearing(frame,ray) {
+  const east = dot(ray,frame.east)
+  const north = dot(ray,frame.north)
+  return [Math.atan2(east,north) / RAD, Math.atan2(dot(ray,frame.up),Math.hypot(east,north)) / RAD]
+}
+
+function perspectiveCamera({yaw,pitch,fov}) {
+  const heading = yaw * RAD
+  const incline = pitch * RAD
+  const sinHeading = Math.sin(heading)
+  const cosHeading = Math.cos(heading)
+  const sinIncline = Math.sin(incline)
+  const cosIncline = Math.cos(incline)
+  const extent = Math.tan(fov * RAD / 2)
+  return (x,y) => {
+    const forward = cosIncline - y * extent * sinIncline
+    const right = x * extent
+    const up = sinIncline + y * extent * cosIncline
+    const east = sinHeading * forward + cosHeading * right
+    const north = cosHeading * forward - sinHeading * right
+    return [Math.atan2(east,north) / RAD, Math.atan2(up,Math.hypot(east,north)) / RAD]
+  }
+}
+
+export function perspectiveBearing(view,x,y) {
+  return perspectiveCamera(view)(x,y)
+}
+
+export function skySource(source,settings) {
   const {width,height,data} = source
   const projection = sourceProjection(width,height,settings)
   const frame = cameraFrame(projection,width,height,settings)
+  const exposure = 2 ** (settings.exposure ?? 0)
+  const contrast = 1 + (settings.contrast ?? 0)
+  const correction = settings.elevation?.length ? elevationLookup(validateElevation(settings.elevation)) : null
+
+  function pixel(azimuth,elevation) {
+    const apparent = correction && elevation >= 0 ? correction(elevation) : elevation
+    return projection.pixel(skyRay(frame,azimuth * RAD,apparent * RAD))
+  }
+
+  function sample(point,output,to) {
+    const [px,py] = point
+    const x0 = Math.floor(px)
+    const y0 = clamp(Math.floor(py),0,height-1)
+    const x1 = settings.format === 'panorama' ? (x0 + 1) % width : Math.min(x0 + 1,width-1)
+    const y1 = Math.min(y0 + 1,height-1)
+    const dx = px - x0
+    const dy = clamp(py - y0,0,1)
+    for (let i = 0; i < 3; i++) {
+      const top = data[(y0 * width + x0)*4+i] * (1-dx) + data[(y0 * width + x1)*4+i] * dx
+      const bottom = data[(y1 * width + x0)*4+i] * (1-dx) + data[(y1 * width + x1)*4+i] * dx
+      output[to+i] = ((top * (1-dy) + bottom * dy) * exposure - 128) * contrast + 128
+    }
+    output[to+3] = 255
+  }
+  return {pixel,sample,frame,projection}
+}
+
+export function convertSky(source,size,settings,sky = skySource(source,settings)) {
   const output = new Uint8ClampedArray(size * size * 4)
   const radius = size / 2
   let visible = 0
   let disc = 0
-  const exposure = 2 ** (settings.exposure ?? 0)
-  const contrast = 1 + (settings.contrast ?? 0)
-  const correction = settings.elevation?.length ? elevationLookup(validateElevation(settings.elevation)) : null
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const dx = (x + .5 - radius) / radius
@@ -198,26 +251,25 @@ export function convertSky(source,size,settings) {
       const distance = Math.hypot(dx,dy)
       if (distance > 1) continue
       disc++
-      const elevation = (1 - distance) * 90
-      const ray = skyRay(frame,Math.atan2(dx,dy),(correction ? correction(elevation) : elevation) * RAD)
-      const point = projection.pixel(ray)
+      const point = sky.pixel(Math.atan2(dx,dy) / RAD,(1 - distance) * 90)
       if (!point) continue
-      const [px,py] = point
-      const x0 = Math.floor(px)
-      const y0 = clamp(Math.floor(py),0,height-1)
-      const x1 = settings.format === 'panorama' ? (x0 + 1) % width : Math.min(x0 + 1,width-1)
-      const y1 = Math.min(y0 + 1,height-1)
-      const dx1 = px - x0
-      const dy1 = clamp(py - y0,0,1)
-      const to = (y * size + x) * 4
-      for (let i = 0; i < 3; i++) {
-        const top = data[(y0 * width + x0)*4+i] * (1-dx1) + data[(y0 * width + x1)*4+i] * dx1
-        const bottom = data[(y1 * width + x0)*4+i] * (1-dx1) + data[(y1 * width + x1)*4+i] * dx1
-        output[to+i] = ((top * (1-dy1) + bottom * dy1) * exposure - 128) * contrast + 128
-      }
-      output[to+3] = 255
+      sky.sample(point,output,(y * size + x) * 4)
       visible++
     }
   }
   return {data:output,coverage:disc ? visible / disc : 0}
+}
+
+export function renderPerspective(sky,size,view) {
+  const output = new Uint8ClampedArray(size * size * 4)
+  const bearing = perspectiveCamera(view)
+  for (let y = 0; y < size; y++) {
+    const dy = 1 - (y + .5) * 2 / size
+    for (let x = 0; x < size; x++) {
+      const dx = (x + .5) * 2 / size - 1
+      const point = sky.pixel(...bearing(dx,dy))
+      if (point) sky.sample(point,output,(y * size + x) * 4)
+    }
+  }
+  return output
 }
