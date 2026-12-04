@@ -1,0 +1,604 @@
+import type {
+  BlindCommand,
+  BlindConfig,
+  BlindsConfig,
+  BlindsSummary,
+  BlindsZone,
+  BlindSummary,
+  SceneCommand,
+  ZoneSummary,
+} from "./types";
+import { createInputs, isStateOn, type EntityState } from "./inputs";
+
+export type Command = BlindCommand | SceneCommand;
+export type Scene = "day" | "night";
+
+export const isSceneCommand = (command: Command): command is SceneCommand =>
+  "topic" in command;
+
+const MINUTE_MS = 60 * 1000;
+// Po zmianie sceny sterowanie słońcem czeka, żeby nie nadpisać efektu sceny
+export const SCENE_GRACE_MS = 15 * MINUTE_MS;
+// Ręcznie przestawiona roleta nie jest regulowana słońcem przez ten czas
+export const MANUAL_LOCK_MS = 2 * 60 * MINUTE_MS;
+// Zmiany stanu rolety do tego czasu po naszej komendzie to ruch rolety, nie ręczna zmiana
+export const COMMAND_SETTLE_MS = 5 * MINUTE_MS;
+// Korekta słońcem tylko co kwadrans: :00, :15, :30, :45
+export const SUN_CORRECTION_STEP_MINUTES = 15;
+// Różnica pozycji (w punktach) traktowana jako zgodna z celem
+export const POSITION_TOLERANCE = 5;
+// Poniżej tej elewacji słońca sterowanie słońcem nie działa
+export const MIN_SUN_ELEVATION = 5;
+// Zasłonięcie (0 = otwarta, 100 = zamknięta) przy słońcu w oknie; bez pasków roleta się nie przesłania
+export const STRIPES_SHADE_CLOSEDNESS = 95;
+
+const MORNING_UNTIL_MINUTES = 12 * 60;
+
+/** "07:30" / "07:30:00" -> minuty od północy */
+export const parseTimeToMinutes = (value: unknown): number | undefined => {
+  if (typeof value !== "string") return undefined;
+  const match = /^(\d{1,2}):(\d{2})/.exec(value);
+  if (!match) return undefined;
+  return Number(match[1]) * 60 + Number(match[2]);
+};
+
+/** Różnica kątów znormalizowana do (-180, 180] */
+export const angleDiff = (azimuth: number, direction: number): number => {
+  const diff = ((((azimuth - direction) % 360) + 540) % 360) - 180;
+  return diff === -180 ? 180 : diff;
+};
+
+/**
+ * Wewnętrznie pozycje to "zamknięcie": 0 = otwarta, 100 = zamknięta.
+ * Urządzenie z positionInversed ma skalę odwrotną (100 = otwarta).
+ */
+export const toDevicePosition = (blind: BlindConfig, closedness: number) => {
+  const clamped = Math.max(0, Math.min(100, Math.round(closedness)));
+  return blind.positionInversed ? 100 - clamped : clamped;
+};
+
+export const fromDevicePosition = (blind: BlindConfig, position: number) =>
+  blind.positionInversed ? 100 - position : position;
+
+export type StateStore = {
+  get: (key: string) => any;
+  set: (key: string, value: any) => void;
+};
+
+export const createMemoryStore = (): StateStore => {
+  const data: Record<string, any> = {};
+  return { get: (key) => data[key], set: (key, value) => (data[key] = value) };
+};
+
+export const SUMMARY_KEY = "summary";
+
+const commandKey = (entityId: string) => `blindCommandAt:${entityId}`;
+
+export class AutomaticBlinds {
+  private inputs: ReturnType<typeof createInputs>;
+
+  constructor(
+    private config: BlindsConfig,
+    private now: () => number = Date.now,
+    private store: StateStore = createMemoryStore(),
+    states: ReadonlyMap<string, EntityState> = new Map(),
+    private clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+    private writeLog: (...args: string[]) => void = () => {},
+  ) {
+    this.inputs = createInputs(states);
+  }
+
+  onInit(): Command[] {
+    return this.evaluate("init");
+  }
+
+  onScheduleEvent(): Command[] {
+    return this.evaluate("schedule");
+  }
+
+  onSceneChange(scene: Scene): Command[] {
+    return this.applyScene(scene);
+  }
+
+  isEnabled(): boolean {
+    const { enabledStatus } = this.config.entities;
+    if (!enabledStatus) return true;
+    return isStateOn(this.inputs.getEntityStateValue(enabledStatus));
+  }
+
+  /** Aktualna scena zapisana w encji dayNightScene (on = dzień) */
+  getScene(): Scene {
+    const { dayNightScene } = this.config.entities;
+    return isStateOn(this.inputs.getEntityStateValue(dayNightScene)) ? "day" : "night";
+  }
+
+  /**
+   * Scena przełączana jest raz na zmianę, nie wyliczana co minutę:
+   * - dzień -> noc: po południu, od godziny nocy lub gdy słońce zeszło pod horyzont (notBeforeSun),
+   * - noc -> dzień: przed południem, od godziny dnia lub gdy słońce wzeszło (notAfterSun).
+   * Dzięki temu ręczna zmiana sceny nie jest nadpisywana.
+   */
+  getSceneSwitchCommand(): SceneCommand | undefined {
+    const { entities, settings } = this.config;
+    const minutes = parseTimeToMinutes(this.time(this.now()))!;
+    const morning = minutes < MORNING_UNTIL_MINUTES;
+    const elevation = this.getSunValue("elevation");
+    const dayStart = parseTimeToMinutes(
+      this.inputs.getEntityStateValue(entities.daySceneHour),
+    );
+    const nightStart = parseTimeToMinutes(
+      this.inputs.getEntityStateValue(entities.nightSceneHour),
+    );
+    const current = this.getScene();
+
+    let target: Scene | undefined;
+    if (current === "day" && !morning) {
+      const bySun =
+        !!settings.notBeforeSun && elevation !== undefined && elevation <= 0;
+      const byHour = nightStart !== undefined && minutes >= nightStart;
+      if (bySun || byHour) target = "night";
+    } else if (current === "night" && morning) {
+      const bySun =
+        !!settings.notAfterSun && elevation !== undefined && elevation > 0;
+      const byHour = dayStart !== undefined && minutes >= dayStart;
+      if (bySun || byHour) target = "day";
+    }
+    if (!target) return undefined;
+
+    return {
+      topic: "command",
+      payload: {
+        entity_id: entities.dayNightScene,
+        command: target === "day" ? "on" : "off",
+      },
+    };
+  }
+
+  private getSunValue(attribute: "azimuth" | "elevation"): number | undefined {
+    const value = Number(
+      this.inputs.getEntityAttribute(this.config.entities.sunStatus, attribute),
+    );
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  /** Do kiedy roleta jest zablokowana po ręcznej zmianie (undefined = brak blokady) */
+  getManualLockUntil(blind: BlindConfig, now: number): number | undefined {
+    const updated = this.inputs.getEntityLastUpdated(blind.entityId);
+    if (updated === undefined || now - updated >= MANUAL_LOCK_MS)
+      return undefined;
+
+    const commandAt = this.store.get(commandKey(blind.entityId));
+    const manual =
+      commandAt === undefined || updated > commandAt + COMMAND_SETTLE_MS;
+    return manual ? updated + MANUAL_LOCK_MS : undefined;
+  }
+
+  isManuallyOverridden(blind: BlindConfig, now: number): boolean {
+    return this.getManualLockUntil(blind, now) !== undefined;
+  }
+
+  private quarterHoursOnly(): boolean {
+    return this.config.settings?.sunCorrectionOnlyAtQuarterHours ?? true;
+  }
+
+  private isSunCorrectionTime(): boolean {
+    if (!this.quarterHoursOnly()) return true;
+    return (
+      parseTimeToMinutes(this.time(this.now()))! % SUN_CORRECTION_STEP_MINUTES === 0
+    );
+  }
+
+  private logger(zone?: BlindsZone) {
+    const enabled = zone?.logging ?? this.config.settings?.logging;
+    const prefix = zone ? `AutomaticBlinds:${zone.name}` : "AutomaticBlinds";
+    return (message: string) => {
+      if (enabled) this.writeLog(prefix, message);
+    };
+  }
+
+  private time(ms: number): string {
+    return this.clock.format(ms);
+  }
+
+  /** Zapisuje podsumowanie w kontekście; zwraca poprzednie */
+  private saveSummary(
+    trigger: BlindsSummary["trigger"],
+    result: string,
+    commands: number,
+    zones?: ZoneSummary[],
+  ): BlindsSummary | undefined {
+    const { entities } = this.config;
+    const previous: BlindsSummary | undefined = this.store.get(SUMMARY_KEY);
+    const now = this.now();
+    const temperature = entities.temperature
+      ? this.inputs.getEntityNumberValue(entities.temperature)
+      : undefined;
+    const summary: BlindsSummary = {
+      at: new Date(now).toISOString(),
+      trigger,
+      result,
+      scene: this.getScene(),
+      enabled: this.isEnabled(),
+      sun: {
+        azimuth: this.getSunValue("azimuth"),
+        elevation: this.getSunValue("elevation"),
+      },
+      temperature,
+      weather: entities.weather
+        ? this.inputs.getEntityStateValue(entities.weather)
+        : undefined,
+      quarterHoursOnly: this.quarterHoursOnly(),
+      commands,
+      zones: zones ?? previous?.zones ?? [],
+      zonesAt: zones ? new Date(now).toISOString() : previous?.zonesAt,
+    };
+    this.store.set(SUMMARY_KEY, summary);
+    return previous;
+  }
+
+  /** Jedna linia na przebieg; pomijana, gdy powód się nie zmienił, a nic nie wysłano */
+  private logSummary(summary: BlindsSummary, previous?: BlindsSummary) {
+    if (
+      previous?.result === summary.result &&
+      summary.commands === 0 &&
+      summary.result !== "evaluated"
+    ) {
+      return;
+    }
+    const sun = summary.sun;
+    this.logger()(
+      `[${summary.trigger}] ${summary.result}; scene=${summary.scene}` +
+        `; sun az=${sun?.azimuth ?? "?"} el=${sun?.elevation ?? "?"}` +
+        `; temp=${summary.temperature ?? "?"}; weather=${summary.weather ?? "?"}` +
+        `; commands=${summary.commands}`,
+    );
+  }
+
+  private logZone(zone: BlindsZone, summary: ZoneSummary) {
+    const log = this.logger(zone);
+    log(summary.reason ?? summary.sunInWindow ?? "zone");
+    summary.blinds.forEach((b) => {
+      const move =
+        b.status === "command"
+          ? `${b.position ?? "?"} -> ${b.target}`
+          : `position ${b.position ?? "?"}`;
+      log(`${b.name}: ${b.status} (${move}) - ${b.reason}`);
+    });
+  }
+
+  /** Zmiana sceny: wszystkie rolety są ustawiane wprost (dzień = otwarte, noc = zamknięte) */
+  private applyScene(scene: Scene): Command[] {
+    if (!this.isEnabled()) {
+      const previous = this.saveSummary("scene-change", "disabled", 0);
+      this.logSummary(this.store.get(SUMMARY_KEY), previous);
+      return [];
+    }
+
+    const closedness = scene === "day" ? 0 : 100;
+    const commands: Command[] = [];
+    const zones: ZoneSummary[] = [];
+    const now = this.now();
+
+    this.config.zones.forEach((zone) => {
+      const zoneSummary: ZoneSummary = {
+        name: zone.name,
+        enabled: zone.enabled !== false,
+        blinds: [],
+      };
+      zones.push(zoneSummary);
+      if (zone.enabled === false) {
+        zoneSummary.reason = "zone disabled (enabled: false)";
+        return;
+      }
+
+      zone.blinds.forEach((blind) => {
+        const position = this.getPosition(blind);
+        // Sypialnia nie otwiera się automatycznie w dzień
+        if (zone.isBedroom && scene === "day") {
+          zoneSummary.blinds.push({
+            name: blind.name,
+            entityId: blind.entityId,
+            status: "skipped-bedroom",
+            position,
+            reason:
+              "bedroom: blinds stay closed when the day scene starts",
+          });
+          return;
+        }
+        const lockUntil = this.getManualLockUntil(blind, now);
+        commands.push(this.positionCommand(blind, closedness));
+        zoneSummary.blinds.push({
+          name: blind.name,
+          entityId: blind.entityId,
+          status: "command",
+          position,
+          target: closedness,
+          reason:
+            `scene changed to ${scene === "day" ? "day" : "night"} - ` +
+            `${scene === "day" ? "opening" : "closing"}` +
+            (lockUntil !== undefined
+              ? ` (overriding manual change, locked until ${this.time(lockUntil)})`
+              : ""),
+          ...(lockUntil !== undefined
+            ? { lockedUntil: new Date(lockUntil).toISOString() }
+            : {}),
+        });
+      });
+    });
+
+    const previous = this.saveSummary(
+      "scene-change",
+      `scene -> ${scene}`,
+      commands.length,
+      zones,
+    );
+    this.logSummary(this.store.get(SUMMARY_KEY), previous);
+    this.config.zones.forEach((zone, i) => {
+      if (zones[i].enabled) this.logZone(zone, zones[i]);
+    });
+    return commands;
+  }
+
+  private getPosition(blind: BlindConfig): number | undefined {
+    const raw = Number(this.inputs.getEntityAttribute(blind.entityId, "current_position"));
+    return Number.isFinite(raw) ? fromDevicePosition(blind, raw) : undefined;
+  }
+
+  /** Powód, dla którego korekta słońcem nie może teraz zmieniać rolet (undefined = może) */
+  private getSunGate(): { result: string; reason: string } | undefined {
+    const { entities } = this.config;
+    if (!this.isEnabled()) {
+      return { result: "disabled", reason: "automation disabled" };
+    }
+    if (!this.isSunCorrectionTime()) {
+      return {
+        result: "waiting for quarter hour",
+        reason: "solar correction only at :00, :15, :30, :45",
+      };
+    }
+    if (this.getScene() !== "day") {
+      return {
+        result: "night scene - no sun correction",
+        reason: "night scene: solar correction paused",
+      };
+    }
+
+    const now = this.now();
+    const sceneUpdated = this.inputs.getEntityLastUpdated(entities.dayNightScene);
+    if (sceneUpdated !== undefined && now - sceneUpdated < SCENE_GRACE_MS) {
+      const until = this.time(sceneUpdated + SCENE_GRACE_MS);
+      return {
+        result: `scene changed ${this.time(sceneUpdated)} - waiting ${SCENE_GRACE_MS / MINUTE_MS} min`,
+        reason: `scene changed at ${this.time(sceneUpdated)} - solar correction paused until ${until}`,
+      };
+    }
+
+    const elevation = this.getSunValue("elevation");
+    if (elevation === undefined || elevation < MIN_SUN_ELEVATION) {
+      return {
+        result: `sun too low (el=${elevation ?? "?"} < ${MIN_SUN_ELEVATION})`,
+        reason: `sun too low (${elevation ?? "?"}° < ${MIN_SUN_ELEVATION}°) - solar correction paused`,
+      };
+    }
+    return undefined;
+  }
+
+  private evaluate(trigger: "init" | "schedule"): Command[] {
+    const switchCommand = this.isEnabled()
+      ? this.getSceneSwitchCommand()
+      : undefined;
+    const sceneGate = switchCommand
+      ? {
+          result: `switching scene -> ${switchCommand.payload.command}`,
+          reason: `switching scene to ${switchCommand.payload.command === "on" ? "day" : "night"} - blinds move after the scene changes`,
+        }
+      : undefined;
+    const gate = sceneGate ?? this.getSunGate();
+
+    const now = this.now();
+    const commands: Command[] = [];
+    const zones: ZoneSummary[] = [];
+
+    this.config.zones.forEach((zone) => {
+      const zoneSummary: ZoneSummary = {
+        name: zone.name,
+        enabled: zone.enabled !== false,
+        blinds: [],
+      };
+      zones.push(zoneSummary);
+      if (zone.enabled === false) {
+        zoneSummary.reason = "zone disabled (enabled: false)";
+        return;
+      }
+
+      const decision = this.shadeDecision(zone);
+      zoneSummary.shade = decision.shade;
+      zoneSummary.sunInWindow = decision.reason;
+      if (gate) zoneSummary.reason = gate.reason;
+
+      zone.blinds.forEach((blind) => {
+        const result = this.sunCommand(blind, decision, now);
+        if (!gate) {
+          zoneSummary.blinds.push(result.summary);
+          if (result.command) {
+            this.store.set(commandKey(blind.entityId), now);
+            commands.push(result.command);
+          }
+          return;
+        }
+
+        // Przebieg bez sterowania: opisujemy stan rolety i czego by chciał automat
+        const { summary } = result;
+        if (
+          summary.status === "manual-lock" ||
+          summary.status === "missing-entity"
+        ) {
+          zoneSummary.blinds.push({
+            ...summary,
+            reason: `${summary.reason} [${gate.reason}]`,
+          });
+          return;
+        }
+        const wouldDo =
+          summary.status === "command"
+            ? `automation would target ${summary.target}%`
+            : "position within tolerance";
+        zoneSummary.blinds.push({
+          ...summary,
+          status: "waiting",
+          reason: `${gate.reason}; ${wouldDo} (${decision.reason})`,
+        });
+      });
+    });
+
+    const finalCommands: Command[] = switchCommand ? [switchCommand] : commands;
+    const result = gate ? gate.result : "evaluated";
+    const previous = this.saveSummary(
+      trigger,
+      result,
+      finalCommands.length,
+      zones,
+    );
+    this.logSummary(this.store.get(SUMMARY_KEY), previous);
+    if (!gate) {
+      this.config.zones.forEach((zone, i) => {
+        if (zones[i].enabled) this.logZone(zone, zones[i]);
+      });
+    }
+    return finalCommands;
+  }
+
+  private sunCommand(
+    blind: BlindConfig,
+    decision: { shade: boolean; reason: string },
+    now: number,
+  ): { command?: BlindCommand; summary: BlindSummary } {
+    const base = { name: blind.name, entityId: blind.entityId };
+    if (!this.inputs.getEntityState(blind.entityId)) {
+      return {
+        summary: {
+          ...base,
+          status: "missing-entity",
+          reason: "blind entity missing from Home Assistant",
+        },
+      };
+    }
+
+    const current = this.getPosition(blind);
+    const { shade } = decision;
+    const target =
+      shade && blind.hasDayNightStripes ? STRIPES_SHADE_CLOSEDNESS : 0;
+    // Powód wybranego celu: dlaczego roleta ma być w tej pozycji
+    const targetReason = !shade
+      ? `target ${target}% (open): ${decision.reason}`
+      : blind.hasDayNightStripes
+        ? `target ${target}%: ${decision.reason}`
+        : `target ${target}% (open): ${decision.reason}, blind has no day/night stripes`;
+
+    const lockUntil = this.getManualLockUntil(blind, now);
+    if (lockUntil !== undefined) {
+      const changedAt = lockUntil - MANUAL_LOCK_MS;
+      return {
+        summary: {
+          ...base,
+          status: "manual-lock",
+          position: current,
+          target,
+          lockedUntil: new Date(lockUntil).toISOString(),
+          reason:
+            `manually changed at ${this.time(changedAt)} - locked until ${this.time(lockUntil)}` +
+            (current !== undefined &&
+            Math.abs(current - target) > POSITION_TOLERANCE
+              ? `; automation would target ${target}% (${decision.reason})`
+              : ""),
+        },
+      };
+    }
+
+    if (
+      current !== undefined &&
+      Math.abs(current - target) <= POSITION_TOLERANCE
+    ) {
+      return {
+        summary: {
+          ...base,
+          status: "in-target",
+          position: current,
+          target,
+          reason: `position within tolerance (±${POSITION_TOLERANCE}): ${targetReason}`,
+        },
+      };
+    }
+
+    return {
+      command: this.positionCommand(blind, target, false),
+      summary: {
+        ...base,
+        status: "command",
+        position: current,
+        target,
+        reason: `${targetReason}; position ${current ?? "unknown"}`,
+      },
+    };
+  }
+
+  /** Czy słońce ma zasłaniać strefę, wraz z powodem do logów */
+  private shadeDecision(zone: BlindsZone): { shade: boolean; reason: string } {
+    const sun = zone.sunConfig;
+    const { entities, settings } = this.config;
+    if (!sun) return { shade: false, reason: "no solar settings" };
+
+    const azimuth = this.getSunValue("azimuth");
+    const elevation = this.getSunValue("elevation");
+    if (azimuth === undefined || elevation === undefined) {
+      return { shade: false, reason: "sun position unavailable" };
+    }
+
+    const diff = angleDiff(azimuth, sun.azimuthDirection);
+    if (diff < sun.azimuthMinOffset || diff > sun.azimuthMaxOffset) {
+      return {
+        shade: false,
+        reason: `sun outside window (azimuth ${Math.round(azimuth)}°)`,
+      };
+    }
+    if (elevation < sun.elevationMin || elevation > sun.elevationMax) {
+      return {
+        shade: false,
+        reason: `sun outside elevation range (${Math.round(elevation)}°)`,
+      };
+    }
+
+    if (settings.minTemp !== undefined) {
+      const temp = entities.temperature
+        ? this.inputs.getEntityNumberValue(entities.temperature)
+        : undefined;
+      if (temp === undefined)
+        return { shade: false, reason: "temperature unavailable" };
+      if (temp < settings.minTemp) {
+        return {
+          shade: false,
+          reason: `too cold (${temp}° < ${settings.minTemp}°)`,
+        };
+      }
+    }
+
+    if (entities.weather && this.inputs.getEntityStateValue(entities.weather) === "rainy") {
+      return { shade: false, reason: "rain detected" };
+    }
+    return { shade: true, reason: "sun in window → shading" };
+  }
+
+  private positionCommand(
+    blind: BlindConfig,
+    closedness: number,
+    record = true,
+  ): BlindCommand {
+    if (record) this.store.set(commandKey(blind.entityId), this.now());
+    return {
+      payload: {
+        target: { entity_id: blind.entityId },
+        data: { position: toDevicePosition(blind, closedness) },
+      },
+    };
+  }
+}

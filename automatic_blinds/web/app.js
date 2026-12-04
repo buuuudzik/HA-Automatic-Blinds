@@ -1,0 +1,224 @@
+import {translations} from './translations.js'
+
+const view = document.querySelector('#view')
+const languageSelect = document.querySelector('#language')
+const feedback = document.querySelector('#feedback')
+let language = localStorage.getItem('automatic-blinds-language') ?? 'en'
+if (!translations[language]) language = 'en'
+let tab = 'overview'
+let filter = 'all'
+let data
+let busy = false
+let requestId = 0
+
+const t = key => translations[language][key] ?? key
+const escape = value => String(value ?? '—').replace(/[&<>"']/g, character => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
+})[character])
+const date = value => value ? new Intl.DateTimeFormat(language, {
+  timeZone:data.timeZone, dateStyle:'short', timeStyle:'medium',
+}).format(new Date(value)) : '—'
+const percent = value => value === undefined ? '—' : value + '%'
+const pill = (value, tone = '') => `<span class="pill ${tone}">${escape(t(value))}</span>`
+const button = (action, label, tone = '') => `<button class="${tone}" data-action="${action}" ${busy ? 'disabled' : ''}>${escape(t(label))}</button>`
+const heading = key => `<h2>${escape(t(key))}</h2>`
+const card = (key,value) => `<article class="metric"><span>${escape(t(key))}</span><strong>${escape(value)}</strong></article>`
+const empty = key => `<p class="muted">${escape(t(key))}</p>`
+
+function table(columns, rows, emptyKey) {
+  if (!rows.length) return empty(emptyKey)
+  return `<div class="table-wrap"><table><thead><tr>${columns.map(key => `<th scope="col">${escape(t(key))}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+}
+
+function configuration() {
+  const inputs = Object.entries(data.inputs)
+  return `<section class="panel">${heading('configuration')}
+    <p>${escape(t(data.config ? 'handover' : 'setup'))}</p>
+    <div class="actions">${button('import','import','primary')}${data.config ? button('download','download') : ''}
+    <input id="config-file" type="file" accept=".json,application/json" hidden></div></section>
+    ${inputs.length ? `<section class="panel">${heading('inputs')}${table(['entity','result','position'],
+      inputs.map(([id,state]) => [escape(id), escape(state?.state ?? t('missing')), escape(percent(state?.attributes?.current_position))]),
+      'noRuns')}</section>` : ''}`
+}
+
+function overview() {
+  if (!data.config) return configuration()
+  const summary = data.summary
+  const scene = data.inputs[data.config.entities.dayNightScene]?.state
+  const solar = data.inputs[data.config.entities.sunStatus]?.attributes
+  const temperature = data.inputs[data.config.entities.temperature]?.state
+  const weather = data.inputs[data.config.entities.weather]?.state
+  const livePositions = new Map(data.positions.map(blind => [blind.entityId,blind.position]))
+  const byEntity = new Map((summary?.zones ?? []).flatMap(zone => zone.blinds).map(blind => [blind.entityId,blind]))
+  const zones = data.config.zones.map((zone,index) => {
+    const decision = summary?.zones[index]
+    const rows = zone.blinds.map(blind => {
+      const current = livePositions.get(blind.entityId)
+      const last = byEntity.get(blind.entityId)
+      const meter = current === undefined ? '' : `<meter min="0" max="100" value="${escape(current)}" aria-label="${escape(t('closedness'))}"></meter>`
+      return `<article class="blind"><div class="blind-head"><div><h3>${escape(blind.name)}</h3><span class="entity">${escape(blind.entityId)}</span></div>
+        ${last ? pill(last.status, last.status === 'manual-lock' ? 'amber' : '') : ''}</div>
+        <div class="reading"><span>${escape(t('live'))} <strong>${escape(percent(current))}</strong></span>
+        ${meter}<span>${escape(t('target'))} <strong>${escape(percent(last?.target))}</strong></span></div>
+        ${last ? `<p class="muted">${escape(last.reason)}</p>` : ''}</article>`
+    }).join('')
+    return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
+      ${zone.enabled === false ? pill('disabled') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
+      ${decision?.reason ? `<p class="muted">${escape(decision.reason)}</p>` : ''}
+      ${decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
+      <div class="blinds">${rows}</div></section>`
+  }).join('')
+  return `<section class="panel control"><div><div class="control-title">${heading('control')}${pill(data.armed ? 'active' : 'paused',data.armed ? 'teal' : 'amber')}</div>
+    <p class="muted">${escape(t('next'))} · ${escape(date(data.nextEvaluation))}</p></div>
+    ${button('arm',data.armed ? 'pause' : 'enable',data.armed ? '' : 'primary')}</section>
+    ${!['on','off'].includes(scene) ? `<p class="notice">${escape(t('sceneUnavailable'))}</p>` : ''}
+    <div class="metrics">${card('scene',t(scene === 'on' ? 'day' : scene === 'off' ? 'night' : 'missing'))}
+    ${card('sun',solar ? `↔ ${solar.azimuth ?? '—'}°  ↕ ${solar.elevation ?? '—'}°` : '—')}
+    ${card('temperature',Number.isFinite(Number(temperature)) ? temperature + ' °C' : temperature ?? '—')}
+    ${card('weather',weather ?? '—')}</div>
+    <section class="panel">${heading('latest')}${summary ? `<div class="decision"><strong>${escape(t(summary.result))}</strong>
+    <span>${escape(date(summary.at))} · ${escape(t(summary.trigger))} · ${escape(t(summary.armed ? 'active' : 'preview'))}</span></div>` : empty('noRuns')}</section>
+    <div class="zones">${zones}</div>
+    <details class="panel" id="checks"><summary>${escape(t('runs'))}</summary>
+    ${table(['at','trigger','scene','result'], data.runs.map(run => [
+      escape(date(run.at)),escape(t(run.trigger)),escape(t(run.scene)),escape(t(run.result)),
+    ]),'noRuns')}</details>`
+}
+
+function history() {
+  const statuses = ['all','accepted','error','unknown','preview','pending']
+  const rows = data.history.filter(entry => filter === 'all' || entry.status === filter).map(entry => [
+    escape(date(entry.at)),escape(t(entry.trigger)),
+    `${entry.name ? `<strong>${escape(entry.name)}</strong><br>` : ''}<span class="entity">${escape(entry.entityId)}</span>`,
+    entry.scene ? escape(t(entry.scene === 'on' ? 'day' : 'night')) : `${escape(percent(entry.previous))} → ${escape(percent(entry.target))}<br>
+      <span class="muted">${escape(t('devicePosition'))} ${escape(percent(entry.position))}</span>`,
+    pill(entry.status, entry.status === 'accepted' ? 'teal' : entry.status === 'error' || entry.status === 'unknown' ? 'amber' : ''),
+    [entry.reason,entry.error].filter(Boolean).map(escape).join('<br>'),
+  ])
+  return `<section class="panel"><div class="zone-head">${heading('history')}<label>${escape(t('filter'))}
+    <select id="filter">${statuses.map(key => `<option value="${key}" ${key === filter ? 'selected' : ''}>${escape(t(key))}</option>`).join('')}</select>
+    </label></div>${table(['at','trigger','entity','requested','result','reason'],rows,'noHistory')}</section>`
+}
+
+function logs() {
+  return `<section class="panel">${heading('logs')}${table(['at','level','source','message'],data.logs.map(log =>
+    [escape(date(log.at)),escape(log.level),escape(log.source),escape(log.message)]),'noLogs')}</section>`
+}
+
+function render() {
+  document.documentElement.lang = language
+  languageSelect.value = language
+  languageSelect.setAttribute('aria-label',t('language'))
+  for (const button of document.querySelectorAll('[data-tab]')) {
+    button.textContent = t(button.dataset.tab)
+    button.setAttribute('aria-current',button.dataset.tab === tab ? 'page' : 'false')
+  }
+  const connection = document.querySelector('#connection')
+  connection.textContent = t(data ? data.connected ? 'connected' : 'disconnected' : 'connecting')
+  connection.classList.toggle('teal',Boolean(data?.connected))
+  connection.title = data?.connectionError ?? ''
+  if (!data) return
+  const focused = view.contains(document.activeElement) ? document.activeElement : null
+  const checksOpen = view.querySelector('#checks')?.open
+  const scroll = [...view.querySelectorAll('.table-wrap')].map(table => [table.scrollLeft,table.scrollTop])
+  view.innerHTML = (data.storageError ? `<p class="notice">${escape(data.storageError)}</p>` : '') +
+    {overview,history,logs,configuration}[tab]()
+  if (checksOpen && view.querySelector('#checks')) view.querySelector('#checks').open = true
+  if (focused?.dataset.action) view.querySelector(`[data-action="${focused.dataset.action}"]`)?.focus({preventScroll:true})
+  if (focused?.id === 'filter') view.querySelector('#filter')?.focus({preventScroll:true})
+  view.querySelectorAll('.table-wrap').forEach((table,index) => {
+    if (scroll[index]) [table.scrollLeft,table.scrollTop] = scroll[index]
+  })
+}
+
+function message(text,error = false) {
+  feedback.hidden = !text
+  feedback.textContent = text
+  feedback.classList.toggle('notice',error)
+}
+
+async function refresh() {
+  const id = ++requestId
+  const response = await fetch('./api/status',{cache:'no-store'})
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+  const next = await response.json()
+  if (id !== requestId) return
+  if (JSON.stringify(data) === JSON.stringify(next)) return
+  const file = view.querySelector('#config-file')
+  if (file?.files?.length) return
+  data = next
+  render()
+}
+
+async function mutate(path, payload, success) {
+  busy = true
+  render()
+  try {
+    const response = await fetch('./api/' + path,{
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    })
+    if (!response.ok) throw new Error((await response.json()).error ?? 'HTTP ' + response.status)
+    await refresh()
+    message(t(success))
+  } catch (error) {
+    message(error.message,true)
+  } finally {
+    busy = false
+    render()
+  }
+}
+
+document.querySelector('#tabs').addEventListener('click',event => {
+  const next = event.target.dataset.tab
+  if (!next) return
+  tab = next
+  render()
+})
+languageSelect.addEventListener('change',() => {
+  language = languageSelect.value
+  localStorage.setItem('automatic-blinds-language',language)
+  render()
+})
+view.addEventListener('click',event => {
+  const action = event.target.closest('button')?.dataset.action
+  if (action === 'arm' && (data.armed || confirm(t('enableConfirm')))) {
+    void mutate('control',{armed:!data.armed},'saved')
+  } else if (action === 'import') {
+    view.querySelector('#config-file').click()
+  } else if (action === 'download') {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data.config,null,2) + '\n'],{type:'application/json'}))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'automatic-blinds.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url),1000)
+  }
+})
+view.addEventListener('change',async event => {
+  if (event.target.id === 'filter') {
+    filter = event.target.value
+    render()
+  }
+  if (event.target.id !== 'config-file') return
+  const file = event.target.files[0]
+  if (!file) return
+  try {
+    await mutate('config',JSON.parse(await file.text()),'imported')
+  } catch (error) {
+    event.target.value = ''
+    message(error.message,true)
+  }
+})
+
+render()
+async function poll() {
+  try {
+    if (!busy && !document.hidden) await refresh()
+  } catch (error) {
+    message(error.message,true)
+  } finally {
+    setTimeout(poll,5000)
+  }
+}
+void poll()

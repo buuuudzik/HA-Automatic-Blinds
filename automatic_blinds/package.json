@@ -1,0 +1,13 @@
+{
+  "name": "automatic-blinds",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild core/AutomaticBlinds.ts --bundle --platform=node --format=esm --outfile=core.mjs",
+    "test": "npm run build && node --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.7"
+  }
+}

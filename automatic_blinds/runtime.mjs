@@ -1,0 +1,210 @@
+import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
+import {dirname} from 'node:path'
+import {AutomaticBlinds, SUMMARY_KEY, isSceneCommand, fromDevicePosition} from './core.mjs'
+import {exportConfig, validateConfig} from './configuration.mjs'
+
+const LIMITS = {runs: 1440, history: 1000, logs: 1000}
+const sceneState = state => state === 'on' || state === 'off'
+
+export function createRuntime({ha, file, now = Date.now, consoleLog = console.log}) {
+  mkdirSync(dirname(file), {recursive:true})
+  const data = {config:null, armed:false, commands:{}, summary:null, runs:[], history:[], logs:[]}
+  try {
+    Object.assign(data, JSON.parse(readFileSync(file, 'utf8')))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  let config = data.config && validateConfig(data.config)
+  let states = new Map()
+  let connected = false
+  let timeZone = 'UTC'
+  let clock
+  let queue = Promise.resolve()
+  let timer
+  let storageError = null
+  let connectionError = null
+
+  function save() {
+    try {
+      writeFileSync(file + '.tmp', JSON.stringify(data), {mode:0o600})
+      renameSync(file + '.tmp', file)
+      storageError = null
+    } catch (error) {
+      data.armed = false
+      storageError = error.message
+      throw error
+    }
+  }
+
+  let recovered = false
+  for (const entry of data.history) {
+    if (entry.status !== 'pending') continue
+    entry.status = 'unknown'
+    recovered = true
+  }
+  if (recovered) save()
+
+  function record(key, entry) {
+    data[key].unshift(entry)
+    data[key].length = Math.min(data[key].length, LIMITS[key])
+  }
+
+  function log(level, source, message) {
+    const entry = {at:new Date(now()).toISOString(), level, source, message}
+    record('logs', entry)
+    consoleLog(JSON.stringify(entry))
+  }
+
+  function enqueue(task) {
+    const next = queue.then(task)
+    queue = next.catch(error => {
+      log('error', 'app', error.message)
+    })
+    return next
+  }
+
+  async function run(trigger, scene) {
+    if (!connected || !config) return
+    const timestamp = now()
+    const seenScene = states.get(config.entities.dayNightScene)?.state
+    if (!sceneState(seenScene)) return
+    const values = new Map(Object.entries(data.commands))
+    values.set(SUMMARY_KEY, data.summary)
+    const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
+    const engine = new AutomaticBlinds(config, () => timestamp, store, states, clock, (source,message) => log('debug',source,message))
+    const commands = scene ? engine.onSceneChange(scene) : engine.onScheduleEvent()
+    const summary = {...store.get(SUMMARY_KEY), armed:data.armed}
+    data.summary = summary
+    record('runs', summary)
+    const entries = commands.map(command => {
+      const scene = isSceneCommand(command)
+      const {payload} = command
+      const entityId = scene ? payload.entity_id : payload.target.entity_id
+      const decision = summary.zones.flatMap(zone => zone.blinds).find(blind => blind.entityId === entityId)
+      return {
+        at:summary.at, trigger, entityId,
+        name:decision?.name, previous:decision?.position, target:decision?.target,
+        position:scene ? undefined : payload.data.position,
+        scene:scene ? payload.command : undefined,
+        reason:scene ? summary.result : decision?.reason,
+        status:data.armed ? 'pending' : 'preview',
+      }
+    })
+    for (const entry of entries) record('history', entry)
+    save()
+    if (!data.armed) return
+    await Promise.all(entries.map(async entry => {
+      const startedAt = now()
+      try {
+        await ha.call('call_service', {
+          domain:entry.scene ? 'input_boolean' : 'cover',
+          service:entry.scene ? 'turn_' + entry.scene : 'set_cover_position',
+          target:{entity_id:entry.entityId},
+          ...(entry.scene ? {} : {service_data:{position:entry.position}}),
+        })
+        entry.status = 'accepted'
+        if (!entry.scene) data.commands['blindCommandAt:' + entry.entityId] = startedAt
+        log('info','control',entry.entityId + ' → ' + (entry.scene ?? entry.position))
+      } catch (error) {
+        entry.status = /timeout|connection closed/.test(error.message) ? 'unknown' : 'error'
+        entry.error = error.message
+        log('error','control',entry.entityId + ': ' + error.message)
+      }
+      entry.finishedAt = new Date(now()).toISOString()
+    }))
+    if (entries.length) save()
+  }
+
+  const disconnect = ha.connect({
+    snapshot(snapshot, zone) {
+      clock = new Intl.DateTimeFormat('en-GB', {timeZone:zone, hour:'2-digit', minute:'2-digit', hourCycle:'h23'})
+      timeZone = clock.resolvedOptions().timeZone
+      states = new Map(snapshot.map(state => [state.entity_id,state]))
+      connected = true
+      connectionError = null
+      enqueue(() => { log('info','app','Connected to Home Assistant'); save() })
+    },
+    connection(active, reason) {
+      connected = active
+      connectionError = reason
+      enqueue(() => { log('warning','app',reason); save() })
+    },
+    event(event) {
+      const {entity_id:id, old_state:old, new_state:state} = event.data ?? {}
+      if (!id) return
+      const previous = states.get(id)
+      if (state?.last_updated && previous?.last_updated &&
+          Date.parse(state.last_updated) < Date.parse(previous.last_updated)) return
+      if (state) states.set(id,state)
+      else states.delete(id)
+      if (id === config?.entities.dayNightScene && sceneState(old?.state) &&
+          sceneState(state?.state) && old.state !== state.state && previous?.state !== state.state) {
+        const eventConfig = config
+        enqueue(() => {
+          if (config === eventConfig && states.get(id)?.state === state.state) {
+            return run('scene-change', state.state === 'on' ? 'day' : 'night')
+          }
+        })
+      }
+    },
+  })
+
+  let lastMinute
+  function schedule() {
+    timer = setTimeout(() => {
+      const minute = Math.floor(now() / 60000)
+      if (minute !== lastMinute) {
+        lastMinute = minute
+        enqueue(() => run('schedule'))
+      }
+      schedule()
+    }, 60000 - now() % 60000)
+    timer.unref()
+  }
+  schedule()
+
+  return {
+    status() {
+      const inputs = config ? Object.fromEntries(Object.keys(config.entitiesIndex).map(id => [id, states.get(id) ?? null])) : {}
+      const positions = config?.zones.flatMap(zone => zone.blinds.map(blind => {
+        const value = states.get(blind.entityId)?.attributes?.current_position
+        return {entityId:blind.entityId, position:Number.isFinite(value) ? fromDevicePosition(blind,value) : undefined}
+      })) ?? []
+      return {
+        connected, connectionError, storageError, timeZone, armed:data.armed,
+        config:exportConfig(config), inputs, positions, summary:data.summary,
+        runs:data.runs.slice(0,200), history:data.history, logs:data.logs,
+        nextEvaluation:new Date((Math.floor(now() / 60000) + 1) * 60000).toISOString(),
+      }
+    },
+    import(value) {
+      const next = validateConfig(value)
+      return enqueue(() => {
+        config = next
+        data.config = exportConfig(next)
+        data.armed = false
+        data.commands = {}
+        data.summary = null
+        log('info','app','Configuration imported. Control paused.')
+        save()
+      })
+    },
+    arm(value) {
+      if (typeof value !== 'boolean') throw new Error('Expected a boolean armed value.')
+      return enqueue(() => {
+        if (value && !config) throw new Error('Import a configuration first.')
+        data.armed = value
+        log('info','app',value ? 'Control enabled' : 'Control paused')
+        save()
+      })
+    },
+    evaluate() {
+      return enqueue(() => run('schedule'))
+    },
+    async stop() {
+      clearTimeout(timer)
+      disconnect()
+      await queue
+    },
+  }
+}

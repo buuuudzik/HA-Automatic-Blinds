@@ -1,0 +1,55 @@
+# Automatic Blinds
+
+Home Assistant app for day/night scenes and solar shading. The ingress panel shows live blind positions, the latest decision for each zone, manual locks, control history and diagnostic logs. The interface defaults to English and supports Polish and German.
+
+[![Add Automatic Blinds to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Automatic-Blinds)
+
+1. Use the button to add this repository to a Home Assistant installation with Supervisor. Install and start **Automatic Blinds** from the app store.
+2. Open the web UI and select **Configuration → Import JSON**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities.
+3. Review the decisions in **Overview** while control is paused. If migrating from Node-RED, disable the corresponding flow, then choose **Enable control**.
+
+## How it works
+
+- The app checks the scene schedule every minute in Home Assistant’s time zone. Before noon it can switch to day at the configured time or at sunrise. From noon onward it can switch to night at the configured time or at sunset.
+- A change to the scene helper directly opens or closes the blinds. A zone marked **isBedroom** skips the opening action when the day scene starts.
+- Solar correction runs during the day, at least 15 minutes after the scene changed and with the sun at least 5° above the horizon. By default it runs at :00, :15, :30 and :45. It checks the zone’s solar geometry, the configured minimum outdoor temperature and the rainy weather state.
+- Blinds with **hasDayNightStripes** use 95% closedness for shading. Other blinds target the open position. Solar correction ignores differences of 5 percentage points or less.
+- A recent blind update that falls outside the five-minute settling period after an app command puts the blind under a two-hour manual lock. Scene changes can override the lock.
+- Set **positionInversed** when the device reports 100 as fully open. The dashboard displays closedness, where 0% is fully open and 100% is fully closed.
+
+## Configuration
+
+| Field | Purpose |
+| --- | --- |
+| entities.dayNightScene | An input_boolean with on for day and off for night |
+| entities.daySceneHour, entities.nightSceneHour | Time-only input_datetime helpers |
+| entities.sunStatus | Sun entity, usually sun.sun |
+| entities.enabledStatus | Optional input_boolean that must also be on for automation to run |
+| entities.temperature, entities.weather | Optional outdoor temperature and weather entities |
+| settings.notAfterSun, settings.notBeforeSun | Allow sunrise or sunset respectively to advance the scene transition |
+| settings.minTemp | Optional shading temperature threshold in the outdoor sensor’s unit |
+| settings.sunCorrectionOnlyAtQuarterHours | Defaults to true. Set to false for solar correction every minute |
+| settings.logging, zones[].logging | Enable verbose decisions globally or override per zone |
+| zones[].sunConfig | Window direction, azimuth offsets and elevation range in degrees |
+| zones[].enabled | Set to false to skip a zone |
+
+Download your configuration from the panel to back it up. Importing any configuration pauses control. Keep household-specific configuration in a separate local directory.
+
+## Diagnostics
+
+**Overview** shows Home Assistant inputs, the latest evaluation and each blind’s live position, target and reason. **Control history** records previews and requests with service results. *Accepted by Home Assistant* confirms the service call succeeded. Use the live position to verify physical movement. **Logs** shows connection events, imports, service errors and optional detailed decisions. Service and connection logs also appear in Supervisor.
+
+Configuration, control state and diagnostics are stored in the app’s persistent data directory. The app retains up to 1,440 evaluations, 1,000 control records and 1,000 log entries. The overview lists the last 200 evaluations.
+
+## Development
+
+Requires Node.js 24.
+
+```sh
+cd automatic_blinds
+npm ci
+npm test
+AUTOMATIC_BLINDS_DEV=1 AUTOMATIC_BLINDS_DATA=/tmp/automatic-blinds.json node server.mjs
+```
+
+Open http://127.0.0.1:8099. For a live development connection, set AUTOMATIC_BLINDS_HA_URL to the Home Assistant base URL and provide a Home Assistant access token through SUPERVISOR_TOKEN.

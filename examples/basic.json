@@ -1,0 +1,39 @@
+{
+  "settings": {
+    "logging": true,
+    "notBeforeSun": true,
+    "notAfterSun": true,
+    "minTemp": 18,
+    "sunCorrectionOnlyAtQuarterHours": true
+  },
+  "entities": {
+    "enabledStatus": "input_boolean.automatic_blinds_enabled",
+    "sunStatus": "sun.sun",
+    "temperature": "sensor.outdoor_temperature",
+    "dayNightScene": "input_boolean.blinds_day_scene",
+    "daySceneHour": "input_datetime.blinds_day_start",
+    "nightSceneHour": "input_datetime.blinds_night_start",
+    "weather": "weather.home"
+  },
+  "zones": [
+    {
+      "id": "living-room",
+      "name": "Living room",
+      "sunConfig": {
+        "azimuthDirection": 180,
+        "azimuthMinOffset": -45,
+        "azimuthMaxOffset": 45,
+        "elevationMin": 0,
+        "elevationMax": 65
+      },
+      "blinds": [
+        {
+          "name": "South window",
+          "entityId": "cover.living_room_south",
+          "positionInversed": true,
+          "hasDayNightStripes": true
+        }
+      ]
+    }
+  ]
+}

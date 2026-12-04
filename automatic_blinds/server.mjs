@@ -1,0 +1,78 @@
+import {pathToFileURL} from 'node:url'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {createHomeAssistant} from './home-assistant.mjs'
+import {createRuntime} from './runtime.mjs'
+
+const assets = new Map([
+  ['', ['index.html','text/html']],
+  ['app.js', ['app.js','text/javascript']],
+  ['translations.js', ['translations.js','text/javascript']],
+  ['style.css', ['style.css','text/css']],
+])
+
+function json(response, status, value) {
+  response.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
+  response.end(JSON.stringify(value))
+}
+
+async function body(request) {
+  if (request.headers['content-type']?.split(';')[0] !== 'application/json') throw new Error('Expected application/json.')
+  const chunks = []
+  let length = 0
+  for await (const chunk of request) {
+    length += chunk.length
+    if (length > 256 * 1024) throw new Error('Configuration exceeds 256 KB.')
+    chunks.push(chunk)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+export function createApp(runtime, {ingress = '172.30.32.2'} = {}) {
+  return createServer(async (request,response) => {
+    if (request.socket.remoteAddress !== ingress) return json(response,403,{error:'Access denied.'})
+    const path = new URL(request.url,'http://localhost').pathname.replace(/^\//,'')
+    try {
+      if (request.method === 'GET') {
+        if (path === 'api/status') return json(response,200,runtime.status())
+        const asset = assets.get(path)
+        if (asset) {
+          const content = await readFile(new URL('web/' + asset[0],import.meta.url))
+          response.writeHead(200, {
+            'Content-Type':asset[1] + '; charset=utf-8',
+            'Cache-Control':'no-cache',
+            'X-Content-Type-Options':'nosniff',
+            'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'",
+          })
+          return response.end(content)
+        }
+      }
+      if (request.method === 'POST' && path === 'api/config') {
+        await runtime.import(await body(request))
+        return json(response,200,{ok:true})
+      }
+      if (request.method === 'POST' && path === 'api/control') {
+        await runtime.arm((await body(request)).armed)
+        return json(response,200,{ok:true})
+      }
+      return json(response,404,{error:'Not found.'})
+    } catch (error) {
+      return json(response,400,{error:error.message})
+    }
+  })
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const local = process.env.AUTOMATIC_BLINDS_DEV === '1'
+  const ha = createHomeAssistant({
+    token:process.env.SUPERVISOR_TOKEN,
+    core:process.env.AUTOMATIC_BLINDS_HA_URL,
+  })
+  const runtime = createRuntime({ha, file:process.env.AUTOMATIC_BLINDS_DATA ?? '/data/automatic-blinds.json'})
+  const http = createApp(runtime, local ? {ingress:'127.0.0.1'} : {})
+  http.listen(Number(process.env.AUTOMATIC_BLINDS_PORT ?? 8099),local ? '127.0.0.1' : '0.0.0.0')
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async () => {
+    http.close()
+    await runtime.stop()
+  })
+}

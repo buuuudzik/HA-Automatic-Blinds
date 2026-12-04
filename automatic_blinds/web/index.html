@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Automatic Blinds</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand"><span class="mark" aria-hidden="true">▤</span><h1>Automatic Blinds</h1></div>
+      <div class="header-actions">
+        <span id="connection" class="pill" role="status"></span>
+        <select id="language" aria-label="Language">
+          <option value="en">English</option><option value="pl">Polski</option><option value="de">Deutsch</option>
+        </select>
+      </div>
+    </header>
+    <nav id="tabs" aria-label="Views">
+      <button data-tab="overview"></button>
+      <button data-tab="history"></button>
+      <button data-tab="logs"></button>
+      <button data-tab="configuration"></button>
+    </nav>
+    <p id="feedback" role="status" hidden></p>
+    <main id="view"></main>
+  </div>
+</body>
+</html>
