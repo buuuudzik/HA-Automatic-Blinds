@@ -52,3 +52,10 @@ export function roomPolicies(config,states,weather) {
     return [[String(zone.id),{...base,...policy}]]
   }))
 }
+
+
+export function outdoorProtection(zone,wind) {
+  if (!zone.outdoor || zone.windMax === undefined || (wind !== undefined && wind < zone.windMax)) return
+  const target = zone.windRetract === 'closed' ? 100 : 0
+  return {target,wind,limit:zone.windMax,reason:wind === undefined ? 'windUnavailable' : 'windRetractActive'}
+}

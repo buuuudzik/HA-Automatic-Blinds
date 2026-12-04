@@ -1,11 +1,11 @@
 import {presetIcons} from './web/zone-preset.js'
 import {appearances, movements} from './web/blind-visual.js'
-import {CELLS, MAX_IMAGE_LENGTH} from './web/solar-grid.js'
+import {CELLS, MAX_IMAGE_LENGTH, shadeLevels} from './web/solar-grid.js'
 
 const entityDomains = {
   enabledStatus: 'input_boolean', sunStatus: 'sun', temperature: 'sensor',
   dayNightScene: 'input_boolean', daySceneHour: 'input_datetime',
-  nightSceneHour: 'input_datetime', weather: 'weather', humidity: 'sensor', porchIlluminance: 'sensor',
+  nightSceneHour: 'input_datetime', weather: 'weather', humidity: 'sensor', porchIlluminance: 'sensor', windSpeed: 'sensor',
 }
 const required = new Set(['sunStatus', 'dayNightScene', 'daySceneHour', 'nightSceneHour'])
 const flags = ['logging', 'notBeforeSun', 'notAfterSun', 'sunCorrectionOnlyAtQuarterHours', 'shadeDirectlyOnDay', 'usePorchForShading']
@@ -54,10 +54,17 @@ export function validateConfig(config) {
   const zoneIds = new Set()
   for (const [index, zone] of zones.entries()) {
     if (!object(zone) || !name(zone.name) || !(name(zone.id) || Number.isFinite(zone.id)) ||
-        zoneIds.has(String(zone.id)) || !optionalFlags(zone, ['enabled', 'isBedroom', 'logging', 'allowCloseAfterTwoHours']) ||
-        !Array.isArray(zone.blinds) || !optionalInteger(zone.bedroomDistance,0,1000) ||
-        !optionalInteger(zone.shadeDelayMinutes,0,1440)) {
+        zoneIds.has(String(zone.id)) || !optionalFlags(zone, ['enabled', 'isBedroom', 'logging', 'allowCloseAfterTwoHours', 'outdoor', 'veryLoud']) ||
+        !Array.isArray(zone.blinds) || (zone.behaviour !== undefined && !['lazy','normal','fast'].includes(zone.behaviour)) ||
+        !optionalInteger(zone.bedroomDistance,0,1000) ||
+        !optionalInteger(zone.shadeDelayMinutes,0,1440) || !optionalInteger(zone.brightnessMin,0,200000) ||
+        !optionalTemperature(zone.temperatureMin) || (zone.windMax !== undefined && !within(zone.windMax,1,300)) ||
+        (zone.outdoor && zone.windMax === undefined) ||
+        (zone.windRetract !== undefined && !['open','closed'].includes(zone.windRetract))) {
       throw new Error('Invalid zone #' + (index + 1))
+    }
+    if (zone.notes !== undefined && (typeof zone.notes !== 'string' || zone.notes.length > 2000)) {
+      throw new Error('Invalid zone notes: ' + zone.name)
     }
     if (!validContactSensors(zone.contactSensors) ||
         (zone.presenceSensor !== undefined && !presenceDomains.some(domain => entity(zone.presenceSensor,domain))) ||
@@ -65,6 +72,12 @@ export function validateConfig(config) {
         !optionalTemperature(zone.winterOutdoorMax) || !optionalTemperature(zone.winterIndoorTarget) ||
         [zone.whenPresent,zone.whenAbsent].some(action => action !== undefined && !roomActions.has(action))) {
       throw new Error('Invalid room or contact settings: ' + zone.name)
+    }
+    const [,low,medium,high] = shadeLevels(zone)
+    if (![low,medium,high].every(value => Number.isInteger(value) && within(value,1,100)) ||
+        low > medium || medium > high ||
+        [zone.shadeLow,zone.shadeMedium,zone.shadeHigh].some(value => value === null)) {
+      throw new Error('Invalid shading levels: ' + zone.name)
     }
     zoneIds.add(String(zone.id))
     const sun = zone.sunConfig
@@ -86,7 +99,7 @@ export function validateConfig(config) {
     }
     for (const blind of zone.blinds) {
       if (!object(blind) || !name(blind.name) || !entity(blind.entityId, 'cover') || used.has(blind.entityId) ||
-          !optionalFlags(blind, ['positionInversed', 'hasDayNightStripes']) ||
+          !optionalFlags(blind, ['positionInversed', 'hasDayNightStripes', 'veryLoud', 'useShadeLevels']) ||
           !validContactSensors(blind.contactSensors) || !optionalInteger(blind.travelSeconds,1,3600) ||
           (blind.appearance !== undefined && !appearances.includes(blind.appearance)) ||
           (blind.movement !== undefined && !movements.includes(blind.movement))) {

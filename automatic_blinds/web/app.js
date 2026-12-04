@@ -1,4 +1,5 @@
 import {presetIcon} from './zone-preset.js'
+import {solarScheduleView} from './solar-schedule.js'
 import {conditionsView} from './conditions-view.js'
 import {createWidgetSetup} from './widget-setup.js'
 import {createPhotoConverter} from './photo-converter.js'
@@ -9,6 +10,7 @@ import {createConfigEditor} from './config-editor.js'
 import {resolveLanguage, translations} from './translations.js'
 
 const view = document.querySelector('#view')
+const interfaceSettings = document.querySelector('#interface-settings')
 const languageSelect = document.querySelector('#language')
 const feedback = document.querySelector('#feedback')
 const languageKey = 'automatic-blinds-language'
@@ -32,6 +34,8 @@ function panelLanguage() {
 
 let language = panelLanguage()
 let tab = 'overview'
+let activityTab = 'history'
+const scheduleRange = {from:'10:00',to:'12:00'}
 let weatherMonitor, weatherRequest
 const JOURNAL_PAGE_SIZE = 25
 const journals = Object.fromEntries(['runs','history','logs'].map(key =>
@@ -107,8 +111,9 @@ const editor = createConfigEditor(editorRoot,{
   openMap(name,zone,onApply) {
     mapEditor.open({name,map:zone.solarMap,range:zone.sunConfig,onApply,environment:mapEnvironment()})
   },
-  async save(value,isZone) {
-    const saved = await mutate(isZone ? 'config/zone' : 'config',value,isZone ? 'zoneSaved' : 'configurationSaved','PUT')
+  async save(value,scope) {
+    const path = scope === 'full' ? 'config' : 'config/' + scope
+    const saved = await mutate(path,value,scope === 'zone' ? 'zoneSaved' : 'configurationSaved','PUT')
     if (saved) {
       editor.reset()
       render()
@@ -244,6 +249,7 @@ function overview() {
     const decision = summary?.zones[index]
     const room = roomConditions.get(String(zone.id))
     const protections = (data.contactProtections ?? []).filter(item => item.zoneId === String(zone.id))
+    const wind = data.windProtections?.find(item => item.zoneId === String(zone.id))
     const rows = zone.blinds.map(blind => {
       const current = livePositions.get(blind.entityId)
       const last = byEntity.get(blind.entityId)
@@ -276,12 +282,17 @@ function overview() {
         ${room.reason && room.reason !== 'presenceUnknown' ? ' · ' + escape(t(room.reason)) : ''}</p>` : ''}
       ${protections.length ? `<ul class="notice">${protections.map(item => `<li>${escape(zone.blinds.find(blind => blind.entityId === item.entityId)?.name ?? item.entityId)}
         · ${escape(item.id)} · ${escape(t(item.reason))}${item.until ? ' · ' + escape(date(item.until)) : ''}</li>`).join('')}</ul>` : ''}
+      ${wind ? `<p class="notice">${escape(t(wind.reason))}
+        ${wind.wind === undefined ? '' : ' · ' + escape(new Intl.NumberFormat(language,{maximumFractionDigits:1}).format(wind.wind)) + ' km/h'}
+        · ${escape(t('zoneWindMax'))} ${escape(wind.limit)}</p>` : ''}
+      ${zone.notes?.trim() ? `<details class="zone-notes" data-note-zone="${escape(zone.id)}">
+        <summary>${escape(t('zoneNotes'))}</summary><p>${escape(zone.notes)}</p></details>` : ''}
       ${zonePreview(zone,`data-action="view-map" data-zone="${index}"`)}
       ${zone.blinds.length && decision?.reason ? `<p class="muted">${escape(t(decision.reason))}</p>` : ''}
       ${shadeHold ? `<p class="muted">${icon('clock')}${shadeHold.until ?
         `${escape(t('shadeNotBefore'))} <time datetime="${new Date(shadeHold.until).toISOString()}">${escape(date(shadeHold.until))}</time>` :
         escape(t('Waiting for the day scene to finish'))}</p>` : ''}
-      ${zone.blinds.length && decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
+      ${zone.blinds.length && decision?.sunInWindow ? `<p class="muted">${escape(t(decision.sunInWindow))}</p>` : ''}
       ${zone.blinds.length ? `<div class="zone-movement" role="group" aria-label="${escape(t('widgetAllBlinds'))}">
         ${[['open',t('openAll'),'play'],['close',t('closeAll'),'close'],
           ...(zone.manualPreset ? [['preset',zone.manualPreset.name,presetIcon(zone.manualPreset)]] : [])]
@@ -392,13 +403,59 @@ function logs() {
   return `<section class="panel">${heading('logs')}${journal('logs')}</section>`
 }
 
+function activity() {
+  const tabs = ['history','logs'].map(key => {
+    const active = activityTab === key
+    return `<button type="button" role="tab" id="activity-${key}" aria-controls="activity-content"
+      aria-selected="${active}" tabindex="${active ? 0 : -1}" data-activity-tab="${key}">
+      ${icon(key)}${escape(t(key))}</button>`
+  }).join('')
+  return `<div class="activity-tabs" role="tablist" aria-label="${escape(t('activity'))}">${tabs}</div>
+    <div id="activity-content" role="tabpanel" aria-labelledby="activity-${activityTab}">
+      ${activityTab === 'history' ? history() : logs()}
+    </div>`
+}
+
+function showActivity(next) {
+  activityTab = next
+  render()
+  view.querySelector(`[data-activity-tab="${next}"]`)?.focus()
+}
+
+function guide() {
+  const jump = (tab,label,symbol) => `<button type="button" data-guide-tab="${tab}">${icon(symbol)}${escape(t(label))}</button>`
+  return `<section class="panel guide">
+    ${heading('guide','logs')}
+    <h3>${escape(t('guideStartup'))}</h3>
+    <ol class="guide-steps">
+      ${['Helpers','Zone','Map','Preview'].map(step => `<li><strong>${escape(t('guide' + step))}</strong>
+        <p>${escape(t('guide' + step + 'Text'))}</p></li>`).join('')}
+    </ol>
+    <div class="actions">${jump('configuration','configuration','configuration')}${jump('photos','photos','compass')}</div>
+  </section>
+  <section class="panel guide">
+    ${heading('guideIdeas','sun')}
+    <div class="guide-ideas">
+      ${['Office','Winter','Terrace','Clouds'].map(idea => `<article><h3>${escape(t('guide' + idea))}</h3>
+        <p>${escape(t('guide' + idea + 'Text'))}</p></article>`).join('')}
+    </div>
+    <div class="actions">${jump('conditions','conditions','weather')}</div>
+  </section>`
+}
+
 function render() {
   document.documentElement.lang = language
   languageSelect.value = preference
-  languageSelect.querySelector('[value="auto"]').textContent = t('auto')
-  languageSelect.setAttribute('aria-label',t('language'))
+  languageSelect.querySelector('[value="auto"]').textContent = t('languageAsHomeAssistant')
+  document.querySelector('#language-label').textContent = t('interfaceLanguage')
+  document.querySelector('#language-hint').textContent = t('languagePreferenceHint')
+  interfaceSettings.hidden = tab !== 'configuration'
   for (const button of document.querySelectorAll('[data-tab]')) {
-    button.querySelector('span').textContent = t(button.dataset.tab)
+    const label = t(button.dataset.tab)
+    if (button.dataset.tab === 'guide') {
+      button.title = label
+      button.setAttribute('aria-label',label)
+    } else button.querySelector('span').textContent = label
     button.setAttribute('aria-current',button.dataset.tab === tab ? 'page' : 'false')
   }
   const connection = document.querySelector('#connection')
@@ -410,7 +467,10 @@ function render() {
   })[connectionState])
   connection.title = data?.connectionError || t(connectionState)
   document.querySelector('#tabs').setAttribute('aria-label',t('views'))
-  if (!data) return
+  if (!data) {
+    view.innerHTML = tab === 'guide' ? guide() : ''
+    return
+  }
   if (tab === 'widgets') widgets.show(language)
   else widgets.hide()
   if (tab === 'photos') converter.show(language,data.config?.zones ?? [],mapEnvironment())
@@ -419,19 +479,32 @@ function render() {
   if (!editorRoot.hidden) editor.update(data.config,language,busy || readingFile,mapEnvironment())
   const dropZone = view.querySelector('#backup-drop')
   const focused = view.contains(document.activeElement) ? document.activeElement : null
+  const openNotes = new Set([...view.querySelectorAll('[data-note-zone][open]')].map(note => note.dataset.noteZone))
   const checksOpen = view.querySelector('#checks')?.open
   const conditionsHistoryOpen = view.querySelector('#conditions-history')?.open
+  const scheduleDetailsOpen = view.querySelector('#schedule-details')?.open
+  const schedule = tab === 'solarSchedule' ? solarScheduleView(data.config?.zones ?? [],mapEnvironment(),{
+    t,escape,language,now:Date.now()+clockOffset,...scheduleRange,
+  }) : undefined
   const scroll = [...view.querySelectorAll('.table-wrap')].map(table => [table.scrollLeft,table.scrollTop])
   view.innerHTML = (data.storageError ? `<p class="notice">${escape(data.storageError)}</p>` : '') +
-    {overview,history,logs,configuration,widgets:() => '',photos:() => '',
+    {overview,activity,configuration,guide,solarSchedule:() => schedule.html,widgets:() => '',photos:() => '',
       conditions:() => conditionsView(weatherMonitor,{t,escape,language,timeZone:data.timeZone})}[tab]()
   const replacement = view.querySelector('#backup-drop')
   if (dropZone && replacement && dropZone.dataset.disabled === replacement.dataset.disabled &&
       dropZone.querySelector('#backup-drop-label').textContent === replacement.querySelector('#backup-drop-label').textContent) {
     replacement.replaceWith(dropZone)
   }
+  if (openNotes.size) {
+    for (const note of view.querySelectorAll('[data-note-zone]')) note.open = openNotes.has(note.dataset.noteZone)
+  }
   if (checksOpen && view.querySelector('#checks')) view.querySelector('#checks').open = true
   if (conditionsHistoryOpen && view.querySelector('#conditions-history')) view.querySelector('#conditions-history').open = true
+  if (schedule) {
+    schedule.paint(view)
+    if (scheduleDetailsOpen && view.querySelector('#schedule-details')) view.querySelector('#schedule-details').open = true
+    if (['schedule-from','schedule-to'].includes(focused?.id)) view.querySelector('#' + focused.id)?.focus({preventScroll:true})
+  }
   if (focused?.dataset.action) {
     const locator = `[data-action="${focused.dataset.action}"]` +
       (focused.dataset.zone === undefined ? '' : `[data-zone="${focused.dataset.zone}"]`) +
@@ -457,6 +530,7 @@ function render() {
     control?.focus({preventScroll:true})
   }
   tickLocks()
+  if (focused?.dataset.activityTab) view.querySelector('[aria-selected="true"][data-activity-tab]')?.focus({preventScroll:true})
   const journalField = focused?.dataset.journalField
   if (journalField) {
     const current = view.querySelector(`[data-journal-field="${journalField}"]`)
@@ -545,12 +619,15 @@ async function mutate(path, payload, success, method = 'POST') {
   }
 }
 
-document.querySelector('#tabs').addEventListener('click',event => {
-  const next = event.target.closest('button[data-tab]')?.dataset.tab
-  if (!next) return
+function showTab(next) {
   tab = next
   render()
   if (tab === 'conditions') void refreshConditions()
+}
+
+document.querySelector('#tabs').addEventListener('click',event => {
+  const next = event.target.closest('button[data-tab]')?.dataset.tab
+  if (next) showTab(next)
 })
 languageSelect.addEventListener('change',() => {
   preference = languageSelect.value
@@ -561,7 +638,31 @@ languageSelect.addEventListener('change',() => {
   language = panelLanguage()
   render()
 })
+view.addEventListener('change',event => {
+  const {id,value} = event.target
+  if (id !== 'schedule-from' && id !== 'schedule-to') return
+  scheduleRange[id.slice('schedule-'.length)] = value
+  render()
+})
+view.addEventListener('keydown',event => {
+  const current = event.target.dataset.activityTab
+  if (!current || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
+  event.preventDefault()
+  showActivity(event.key === 'Home' ? 'history' : event.key === 'End' ? 'logs' :
+    current === 'history' ? 'logs' : 'history')
+})
 view.addEventListener('click',event => {
+  const activityTarget = event.target.closest('[data-activity-tab]')?.dataset.activityTab
+  if (activityTarget) {
+    showActivity(activityTarget)
+    return
+  }
+  const destination = event.target.closest('[data-guide-tab]')?.dataset.guideTab
+  if (destination) {
+    showTab(destination)
+    document.querySelector(`[data-tab="${destination}"]`)?.focus()
+    return
+  }
   const page = event.target.closest('[data-journal-page]')
   if (page) {
     const panel = page.closest('[data-journal]')
@@ -610,9 +711,9 @@ view.addEventListener('click',event => {
       void mutate('resume-night-blind',{zoneId:String(zone.id),entityId:control.dataset.entity},'nightBlindResumed')
       return
     }
-    void mutate('zone-movement',{zoneId:String(zone.id),action:action.slice(5)},({accepted,total,blocked}) => ({
+    void mutate('zone-movement',{zoneId:String(zone.id),action:action.slice(5)},({accepted,total,blocked,windBlocked}) => ({
       text:t('zoneMovementResult').replace('{accepted}',accepted).replace('{total}',total) +
-        (blocked ? ' · ' + t('contactBlocked') : ''),
+        (blocked ? ' · ' + t('contactBlocked') : '') + (windBlocked ? ' · ' + t('windBlocked') : ''),
       warning:accepted !== total,
     }))
   } else if (action === 'view-map') {

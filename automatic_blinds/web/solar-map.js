@@ -276,6 +276,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   let issue = ''
   let paths = []
   let simulationTime = ''
+  let manualSun, manualAngles = {azimuth:'0',elevation:'0'}, simulationIssue = ''
   let simulatedSun
   let simulatedPath
   let simulationPathKey
@@ -303,6 +304,8 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     }
   }
 
+  const displayedSun = () => manualSun ?? (simulationTime ? simulatedSun : currentSun(environment))
+
   function render() {
     const win = active()
     dialog.innerHTML = `<header class="zone-head"><h2 id="solar-map-title">${icon('sun')}${escape(t('zoneMap'))} · ${escape(zone)}</h2>
@@ -317,13 +320,21 @@ export function createSolarMap(dialog,{t,escape,icon}) {
           <output class="solar-cell-status"></output>
         </div>
         <div class="solar-tools">
-          ${environment.location ? `<fieldset>
+          <fieldset>
             <legend>${escape(t('mapSimulation'))}</legend>
-            ${field('mapSimulationTime',`<input id="map-simulation-time" type="datetime-local" value="${escape(simulationTime || localSolarTime(Date.now(),environment.timeZone))}" aria-describedby="map-simulation-zone">`)}
-            <small class="muted" id="map-simulation-zone">${escape(environment.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)}</small>
+            <output id="map-current-position" class="solar-sun-status"></output>
             <div class="actions">${action('live','mapLive','sun')}</div>
-          </fieldset>` : ''}
-          <output id="map-sun-status" class="solar-sun-status" aria-live="polite"></output>
+            <div class="solar-angles">
+              ${field('mapSimulationAzimuth',`<input id="map-sim-azimuth" type="number" min="0" max="360" step="any" value="${escape(manualAngles.azimuth)}">`)}
+              ${field('mapSimulationElevation',`<input id="map-sim-elevation" type="number" min="-90" max="90" step="any" value="${escape(manualAngles.elevation)}">`)}
+            </div>
+            <div class="actions">${action('position','mapSimulationPosition','target')}</div>
+            ${environment.location ? `
+              ${field('mapSimulationTime',`<input id="map-simulation-time" type="datetime-local" value="${escape(simulationTime || localSolarTime(Date.now(),environment.timeZone))}" aria-describedby="map-simulation-zone">`)}
+              <small class="muted" id="map-simulation-zone">${escape(environment.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)}</small>
+              <div class="actions">${action('date','mapSimulationByDate','clock')}</div>` : ''}
+            <output id="map-sun-status" class="solar-sun-status" aria-live="polite"></output>
+          </fieldset>
           ${model.windows.length ? field('mapWindow',`<select id="map-window">${model.windows.map((w,i) => option(i,w.name || t('mapWindow') + ' ' + (i + 1),index === i)).join('')}</select>`) : ''}
           ${model.windows.length ? toggle('map-combined','combinedMap',combined) : ''}
           ${edit ? `${toggle('map-enabled','mapUseForControl',model.enabled)}
@@ -354,14 +365,16 @@ export function createSolarMap(dialog,{t,escape,icon}) {
 
   function updateSunStatus() {
     const status = dialog.querySelector('#map-sun-status')
-    const sun = simulationTime ? simulatedSun : currentSun(environment)
-    const label = t(simulationTime ? 'mapSimulatedSun' : 'mapLiveSun')
-    const text = sun ?
-      `${label} · Az ${sun.azimuth.toFixed(1)}° · El ${sun.elevation.toFixed(1)}°${sun.elevation < 0 ? ' · ' + t('mapBelowHorizon') : ''}` :
-      t(simulationTime ? 'mapInvalidTime' : 'mapSunUnavailable')
+    const describe = (sun,label) => sun ?
+      `${t(label)} · Az ${sun.azimuth.toFixed(1)}° · El ${sun.elevation.toFixed(1)}°${sun.elevation < 0 ? ' · ' + t('mapBelowHorizon') : ''}` :
+      t('mapSunUnavailable')
+    const liveStatus = dialog.querySelector('#map-current-position')
+    const liveText = describe(currentSun(environment),'mapLiveSun')
+    if (liveStatus.textContent !== liveText) liveStatus.textContent = liveText
+    const text = simulationIssue ? t(simulationIssue) : manualSun || simulationTime ?
+      (displayedSun() ? describe(displayedSun(),manualSun ? 'mapManualSun' : 'mapSimulatedSun') : t('mapInvalidTime')) : ''
     if (status.textContent !== text) status.textContent = text
-    const live = dialog.querySelector('[data-map="live"]')
-    if (live) live.disabled = !simulationTime
+    dialog.querySelector('[data-map="live"]').disabled = !simulationTime && !manualSun && !simulationIssue
     for (const path of paths) {
       const item = dialog.querySelector(`[data-path-key="${path.key}"]`)
       const simulated = path.key === 'todayPath' && simulatedSun
@@ -470,7 +483,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     }
     g.restore()
     drawCompass(g,getComputedStyle(dialog).color)
-    drawSun(g,simulationTime ? simulatedSun : currentSun(environment))
+    drawSun(g,displayedSun())
   }
 
   function coordinates(event) {
@@ -556,7 +569,11 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   dialog.addEventListener('input',event => {
     const {id,checked,value} = event.target
     const win = active()
+    if (id === 'map-sim-azimuth') manualAngles.azimuth = value
+    if (id === 'map-sim-elevation') manualAngles.elevation = value
     if (id === 'map-simulation-time') {
+      manualSun = undefined
+      simulationIssue = ''
       simulationTime = value
       updateSimulation()
     }
@@ -614,14 +631,28 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     const {map:action} = target.dataset
     const win = active()
     if (action === 'close') return dialog.close()
-    if (action === 'live') {
-      simulationTime = ''
+    if (action === 'live' || action === 'date' || action === 'position') {
+      simulationIssue = ''
+      if (action === 'position') {
+        const azimuth = Number(manualAngles.azimuth), elevation = Number(manualAngles.elevation)
+        if (!manualAngles.azimuth || !manualAngles.elevation ||
+            !(azimuth >= 0 && azimuth <= 360 && elevation >= -90 && elevation <= 90)) {
+          simulationIssue = 'mapInvalidAngles'
+        } else {
+          manualSun = {azimuth:normalizeAzimuth(azimuth),elevation}
+          simulationTime = ''
+        }
+      } else {
+        manualSun = undefined
+        const input = dialog.querySelector('#map-simulation-time')
+        simulationTime = action === 'date' ? input.value : ''
+        if (action === 'date' && !simulationTime) simulationIssue = 'mapInvalidTime'
+        if (action === 'live' && input) input.value = localSolarTime(Date.now(),environment.timeZone)
+      }
       updateSimulation()
-      const input = dialog.querySelector('#map-simulation-time')
-      input.value = localSolarTime(Date.now(),environment.timeZone)
       updateSunStatus()
       requestDraw()
-      input.focus()
+      if (action === 'live') dialog.querySelector('#map-sim-azimuth').focus()
       return
     }
     if (!edit) return
@@ -690,6 +721,9 @@ export function createSolarMap(dialog,{t,escape,icon}) {
       loading = false
       undo = []
       simulationTime = ''
+      manualSun = undefined
+      manualAngles = {azimuth:'0',elevation:'0'}
+      simulationIssue = ''
       update(environment)
       render()
       dialog.showModal()

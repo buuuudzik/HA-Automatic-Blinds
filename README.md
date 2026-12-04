@@ -5,7 +5,7 @@ Home Assistant app for day/night scenes and solar shading. The ingress panel sho
 [![Add Automatic Blinds to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Automatic-Blinds)
 
 1. Use the button to add this repository to a Home Assistant installation with Supervisor. Install and start **Automatic Blinds** from the app store.
-2. Open the web UI, select **Configuration** and drop a JSON file into the import area or choose it using **Choose JSON file**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities, or fill out the configuration form directly.
+2. Open the web UI, select **Settings** and drop a JSON file into the import area or choose it using **Choose JSON file**. Start with [the example](examples/basic.json) and substitute your Home Assistant entities, or fill out the configuration form directly.
 3. Review the decisions in **Overview** while control is paused. If migrating from Node-RED, disable the corresponding flow, then choose **Enable control**.
 
 ## How it works
@@ -20,7 +20,7 @@ Home Assistant app for day/night scenes and solar shading. The ingress panel sho
 
 ## Configuration
 
-Use **Configuration** to create or edit the automation settings, Home Assistant entity IDs, zones and blinds. Each zone has its own enable switch, bedroom rule, logging override and optional solar geometry. Use **Save configuration** to apply the edits and pause control, or **Discard changes** to restore the saved settings.
+Use **Settings** to create or edit the automation settings, Home Assistant entity IDs, zones and blinds. Each zone has its own enable switch, bedroom rule, logging override and optional solar geometry. Use **Edit general settings** to change automation settings and shared entities separately from zones. Saving edits preserves the current automation state. Choose the interface language in **Settings**. Open the **?** tab for a setup walkthrough and room examples.
 
 | Field | Purpose |
 | --- | --- |
@@ -40,7 +40,7 @@ Download your configuration from the panel to back it up. Importing any configur
 
 ## Manual zone control
 
-In **Overview**, use **Open all** or **Close all** to move the blinds in one zone. In **Configuration → Zones → Custom zone position**, you can add a third button with a name, an icon and a closedness between 1% and 99%. The button also appears on the zone dashboard card. Manual movements use Home Assistant cover controls and can be requested while automation is paused. The app records each panel request in **Control history**.
+In **Overview**, use **Open all** or **Close all** to move the blinds in one zone. In **Settings → Zones → Custom zone position**, you can add a third button with a name, an icon and a closedness between 1% and 99%. The button also appears on the zone dashboard card. Manual movements use Home Assistant cover controls and can be requested while automation is paused. The app records each panel request in **Activity → Control history**. App diagnostics are under **Activity → Logs**.
 
 ## Automation locks
 
@@ -56,9 +56,27 @@ In **Edit full configuration**, choose a limit (four blinds at a time by default
 
 Solar shading waits 15 minutes by default after the estimated end of the last day-scene movement in each zone. Change the default globally or override it per zone. The regular solar correction schedule still determines the first eligible check after the delay. Enable **Go straight to shading at zero delay** to use the shading position as the day scene target for a zone whose effective delay is zero and whose solar rules call for shading at the transition. These blinds still move in their assigned groups.
 
+Mark an individual blind **Very loud** to give it its own opening group during a scene. The zone-level option applies to each of its blinds. The next group waits for the configured travel time, even in **All at once** mode.
+
+## Zone behaviour and weather thresholds
+
+**Solar behaviour** controls how long a change in solar exposure must be expected to last. **Fast** is the default and uses the existing correction schedule. **Normal** checks the next 15 minutes. **Lazy** checks the next 30 minutes. The look-ahead uses the active solar map or angular range and the location from Home Assistant. It skips both a short shading request and a short gap in an otherwise shaded period. Without a location, the app uses the current solar position.
+
+Set optional minimum porch brightness, minimum outdoor temperature and maximum wind speed per zone. The brightness threshold uses the shared porch sensor. A zone's minimum temperature replaces the global value for that zone. A wind limit on an indoor zone only affects solar shading.
+
+For **Outdoor blinds or awnings**, enter the manufacturer's wind limit in km/h and select the position that physically retracts the device. The app uses the highest available reading from the optional wind sensor and the weather entity's current wind speed and gusts. At or above the limit, armed control requests retraction and blocks extension. If all wind readings are unavailable, the app blocks extension until a valid reading returns. Contact protection takes precedence if retraction would close a blind over an open door or window. This protection applies to commands sent through Automatic Blinds.
+
+## Plan around today's sunlight
+
+Open **Sun today** to compare zones along a local-time axis. Select a time range to see the highest glare level and minutes of direct sun for each zone. Expand the time windows to see each interval and the suggested closedness. The schedule uses painted masks, including maps kept as previews, or falls back to the configured angles. It estimates direct sun from geometry. Clouds, current blind positions and diffuse daylight can change how bright a room feels.
+
+Set the yellow, orange and red closedness percentages per zone. The defaults are 30%, 65% and 100%. A painted cell sets the level, and the strongest visible window determines the zone's level. With angles only, the level is red below 15° of elevation, orange from 15° to below 30°, and yellow from 30° up. To use the percentages for movement, enable **Use zone shading levels for this opaque blind** on the individual blind. The schedule still calculates them when the existing translucent or striped-blind mode is used.
+
+In the solar map, show the current Sun, choose a local date and time, or enter azimuth and elevation directly. Use the zone's notes field to record measurements or exceptions. Saved notes are also visible from the zone's Overview card.
+
 ## Set up a zone before installing blinds
 
-New zones start without blinds. In **Configuration**, choose **Add zone** or **Edit zone** to open a form for just that zone. Save from the toolbar above the form. Use **Edit full configuration** to adjust global settings or work across several zones. Zone sections start collapsed in that form. Saving edits preserves the current automation state. Use **Add blind** for each cover when you are ready. Zone minimaps mark the current Sun. A dimmer flare at the rim shows its direction below the horizon.
+New zones start without blinds. In **Settings**, choose **Add zone** or **Edit zone** to open a form for just that zone. Save from the toolbar above the form. Use **Edit general settings** for automation settings and common entities, or **Edit full configuration** to work across several zones. Zone sections start collapsed in that form. Saving edits preserves the current automation state. Use **Add blind** for each cover when you are ready. Zone minimaps mark the current Sun. A dimmer flare at the rim shows its direction below the horizon.
 
 ## Prepare 360° photos
 
@@ -74,11 +92,11 @@ If the Sun is visible, open **Align using the Sun** in the 360° preview. Enter 
 
 Use **Lens corrections and camera profiles** to reuse calibration across photos. The ABM preset loads the original elevation corrections. In the JSON, `elevation` contains pairs of [true elevation in degrees, apparent minus true elevation in degrees]. Intermediate points are interpolated. The optional `radial` array contains four polynomial coefficients applied to the lens angle in radians. Fisheye profiles also save the applied crop and camera orientation. On another photo, select the profile and use **Apply saved crop** and **Apply saved camera orientation** independently. Crop proportions scale to the new photo. North is set per photo. Profiles are kept in the current browser.
 
-Download the compass-marked PNG or apply the clean circular background to an existing or new window and save the draft under **Configuration**. The resulting photo already incorporates the calibration, so the solar grid and sun paths keep their normal geographical coordinates. The converter works locally and uses one circular lens image at a time for raw files.
+Download the compass-marked PNG or apply the clean circular background to an existing or new window and save the draft under **Settings**. The resulting photo already incorporates the calibration, so the solar grid and sun paths keep their normal geographical coordinates. The converter works locally and uses one circular lens image at a time for raw files.
 
 ## Solar maps
 
-Each zone has a clickable minimap in **Overview** and **Configuration**. The shaded angular interval shows the configured azimuth and elevation range without snapping to cells. A dashed outline identifies an inactive angle range when the painted grid controls shading. The minimap in Configuration updates as you edit the angles. Open **Configuration → Zones → Solar map** for the larger view. Upload a 2:1 equirectangular panorama or choose **Circular crop / fisheye** and adjust the center and zoom. To align the image with Home Assistant azimuth, select a geographical direction and mark where it appears in the photo. The map shows north at the top, the horizon on the outer edge and the zenith at the center.
+Each zone has a clickable minimap in **Overview** and **Settings**. The shaded angular interval shows the configured azimuth and elevation range without snapping to cells. A dashed outline identifies an inactive angle range when the painted grid controls shading. The minimap in Settings updates as you edit the angles. Open **Settings → Zones → Solar map** for the larger view. Upload a 2:1 equirectangular panorama or choose **Circular crop / fisheye** and adjust the center and zoom. To align the image with Home Assistant azimuth, select a geographical direction and mark where it appears in the photo. The map shows north at the top, the horizon on the outer edge and the zenith at the center.
 
 Paint the cells where sunlight reaches the window. The grid has 18 elevation bands of 5° and 96 azimuth segments of 3.75°. Level 0 means blocked or unmarked. Levels 1–3 let you annotate each window, and the combined grid takes the highest level per cell. Add up to 12 windows with individual photos and masks for each zone.
 
@@ -108,7 +126,7 @@ Use the zone ID generated by the app. Add `controls: false` for a read-only card
 
 ## Blind appearance and movement
 
-In **Configuration**, choose the appearance and closing direction for each blind or curtain. The Overview and zone widget draw the measured closedness and a dashed target marker. Available appearances include roller, day/night, Venetian, pleated and roller shutters, plus curtains. The default closing direction is **top to bottom**. Use **from both sides toward the center** for curtains that open from the center toward both sides. Other directions include bottom to top, left to right, right to left and from the center toward both sides. These options change the drawing. The **position inversion** setting controls conversion between Home Assistant position and closedness.
+In **Settings**, choose the appearance and closing direction for each blind or curtain. The Overview and zone widget draw the measured closedness and a dashed target marker. Available appearances include roller, day/night, Venetian, pleated and roller shutters, plus curtains. The default closing direction is **top to bottom**. Use **from both sides toward the center** for curtains that open from the center toward both sides. Other directions include bottom to top, left to right, right to left and from the center toward both sides. These options change the drawing. The **position inversion** setting controls conversion between Home Assistant position and closedness.
 
 ## Diagnostics
 
@@ -131,7 +149,7 @@ Open http://127.0.0.1:8099. For a live development connection, set AUTOMATIC_BLI
 
 ## Weather monitor and room rules
 
-In **Edit full configuration**, set the outdoor temperature and relative humidity sensors, the porch illuminance sensor, and a Home Assistant weather entity with an hourly forecast, such as Open-Meteo or Met.no. **Conditions** shows the local readings, dew point, one hour of porch light and up to six hours of readings collected since the add-on started. It also shows six hours of forecast and identifies periods with precipitation or possible changeable clouds. The forecast comes from Home Assistant's `weather.get_forecasts` action. It estimates hourly risk, while the porch sensor identifies short changes on site.
+In **Edit general settings**, set the outdoor temperature and relative humidity sensors, the porch illuminance sensor, and a Home Assistant weather entity with an hourly forecast, such as Open-Meteo or Met.no. **Conditions** shows the local readings, dew point, one hour of porch light and up to six hours of readings collected since the add-on started. It also shows six hours of forecast and identifies periods with precipitation or possible changeable clouds. The forecast comes from Home Assistant's `weather.get_forecasts` action. It estimates hourly risk, while the porch sensor identifies short changes on site.
 
 Set the porch brightness threshold to suit the location of your sensor. The initial setting is 10,000 lx. The model requires three readings on one side of the threshold for a stable classification. It flags at least two transitions between the bands below 80% and above 120% of the threshold in the past 15 minutes. Enable **Use porch light to filter solar shading in changeable weather** to hold solar corrections during variable light or while light is stabilizing. Steady low light suspends the shading request. If the light sensor is unavailable, the existing solar rules apply. Forecast risk, humidity and dew point remain monitor indicators.
 

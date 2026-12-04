@@ -6,7 +6,7 @@ COPY scene-movement.mjs ./
 COPY core ./core
 COPY cards ./cards
 COPY web/translations.js web/blind-visual.js web/zone-preset.js ./web/
-COPY web/solar-grid.js ./web/solar-grid.js
+COPY web/solar-grid.js web/sun-paths.js ./web/
 RUN npm run build
 
 FROM node:24-alpine

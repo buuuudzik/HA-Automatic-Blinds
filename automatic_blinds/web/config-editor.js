@@ -6,7 +6,7 @@ import {appearances, movements, visualAppearance} from './blind-visual.js'
 const entities = {
   enabledStatus:'input_boolean', sunStatus:'sun', temperature:'sensor',
   dayNightScene:'input_boolean', daySceneHour:'input_datetime',
-  nightSceneHour:'input_datetime', weather:'weather', humidity:'sensor', porchIlluminance:'sensor',
+  nightSceneHour:'input_datetime', weather:'weather', humidity:'sensor', porchIlluminance:'sensor', windSpeed:'sensor',
 }
 const roomActions = ['auto','hold','open','close','winter'].map(value => [value,'roomAction-' + value])
 const required = new Set(['sunStatus','dayNightScene','daySceneHour','nightSceneHour'])
@@ -80,6 +80,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       root.innerHTML = `<fieldset class="editor-sections" ${locked ? 'disabled' : ''}>
         <section class="panel">
           <div class="zone-head">${title('zones','overview')}<div class="actions">
+            ${action('settings','editGeneralSettings','configuration')}
             ${action('bulk','editAllSettings','configuration')}
             ${action('addZone','addZone','add')}
           </div></div>
@@ -94,7 +95,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       root.innerHTML = `<form id="config-form">
         <fieldset class="editor-sections" ${locked ? 'disabled' : ''}>
         ${mode === 'zone' ? `${toolbar(draft.zones[0].id === undefined ? 'addZone' : 'editZone','saveZone')}
-          <section class="panel">${zoneEditor(draft.zones[0],0)}</section>` : `${toolbar('editAllSettings','saveConfig')}
+          <section class="panel">${zoneEditor(draft.zones[0],0)}</section>` : `${toolbar(mode === 'settings' ? 'editGeneralSettings' : 'editAllSettings','saveConfig')}
         <section class="panel">${title('automationSettings','configuration')}
           <div class="editor-grid">
             ${number('settings.minTemp','minTemp',draft.settings.minTemp)}
@@ -117,16 +118,16 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
           <div class="editor-grid">${Object.entries(entities).map(([key,domain]) =>
             entityField('entities.' + key,key,draft.entities[key],domain,{
               attributes:`placeholder="${domain}.example" pattern="${domain}[.][a-z0-9_]+" ${required.has(key) ? 'required' : ''}`,
-              classes:({temperature:'temperature',humidity:'humidity',porchIlluminance:'illuminance'})[key],
+              classes:({temperature:'temperature',humidity:'humidity',porchIlluminance:'illuminance',windSpeed:'wind_speed'})[key],
             })).join('')}</div>
         </section>
-        <section class="panel">
+        ${mode === 'bulk' ? `<section class="panel">
           <div class="zone-head">${title('zones','overview')}${action('addZone','addZone','add')}</div>
           <div class="editor-zones">${draft.zones.map((zone,index) => `<details class="editor-zone" data-editor-zone="${index}" ${expanded.has(zone) ? 'open' : ''}>
             <summary>${escape(zone.name || t('zone') + ' ' + (index+1))}</summary>
             ${zoneEditor(zone,index)}
           </details>`).join('')}</div>
-        </section>`}
+        </section>` : ''}`}
         </fieldset>
       </form>`
     }
@@ -148,8 +149,12 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
         ${field(path + '.name','zoneName',zone.name,'required')}
         ${check(path + '.enabled','enabled',zone.enabled !== false)}
         ${check(path + '.isBedroom','isBedroom',zone.isBedroom)}
+        ${check(path + '.veryLoud','zoneVeryLoud',zone.veryLoud)}
         ${integer(path + '.bedroomDistance','bedroomDistance',zone.isBedroom ? 0 : zone.bedroomDistance,0,1000,1,zone.isBedroom ? 'disabled' : '')}
         ${integer(path + '.shadeDelayMinutes','zoneShadeDelayMinutes',zone.shadeDelayMinutes,0,1440)}
+        ${choices(path + '.behaviour','zoneBehaviour',[
+          ['fast','behaviourFast'],['normal','behaviourNormal'],['lazy','behaviourLazy'],
+        ],zone.behaviour ?? 'fast')}
         <label class="editor-field">${escape(t('zoneLogging'))}
           <select data-path="${path}.logging">
             ${[['','inheritLogging'],['true','enabled'],['false','disabled']].map(([value,label]) =>
@@ -157,6 +162,30 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
           </select>
         </label>
       </div>
+      <label class="editor-field zone-notes-field">${escape(t('zoneNotes'))}
+        <textarea data-path="${path}.notes" rows="3" maxlength="2000">${escape(zone.notes ?? '')}</textarea>
+      </label>
+      <fieldset class="editor-solar">
+        <legend>${escape(t('shadeDegrees'))}</legend>
+        <div class="editor-grid shade-level-fields">
+          ${[['shadeLow',1,30],['shadeMedium',2,65],['shadeHigh',3,100]].map(([key,level,placeholder]) =>
+            `<div class="shade-level-field schedule-level-${level}">${integer(path + '.' + key,key,zone[key],1,100,placeholder)}</div>`).join('')}
+        </div>
+        <p class="muted">${escape(t('shadeDegreesHint'))}</p>
+      </fieldset>
+      <fieldset class="editor-solar">
+        <legend>${escape(t('zoneWeatherSettings'))}</legend>
+        <div class="editor-grid">
+          ${integer(path + '.brightnessMin','zoneBrightnessMin',zone.brightnessMin,0,200000)}
+          ${field(path + '.temperatureMin','zoneTemperatureMin',zone.temperatureMin,'type="number" min="-50" max="60" step="any"')}
+          ${field(path + '.windMax','zoneWindMax',zone.windMax,`type="number" min="1" max="300" step="any" ${zone.outdoor ? 'required' : ''}`)}
+          ${check(path + '.outdoor','zoneOutdoor',zone.outdoor)}
+          ${zone.outdoor ? choices(path + '.windRetract','zoneWindRetract',[
+            ['open','zoneRetractOpen'],['closed','zoneRetractClosed'],
+          ],zone.windRetract ?? 'open') : ''}
+        </div>
+        ${zone.outdoor ? `<p class="muted">${escape(t('zoneWindHint'))}</p>` : ''}
+      </fieldset>
       <fieldset class="editor-solar">
         <legend>${escape(t('roomRules'))}</legend>
         <div class="editor-grid">
@@ -213,10 +242,12 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             })}
             ${field(key + '.deviceType','deviceType',blind.deviceType)}
             ${integer(key + '.travelSeconds','travelSeconds',blind.travelSeconds,1,3600,30)}
+            ${check(key + '.veryLoud','blindVeryLoud',blind.veryLoud)}
             ${choices(key + '.appearance','appearance',[['','appearance-auto'],...appearances.map(value => [value,'appearance-' + value])],blind.appearance ?? '')}
             ${choices(key + '.movement','movement',movements.map(value => [value,'movement-' + value]),blind.movement ?? 'top')}
             ${check(key + '.positionInversed','positionInversed',blind.positionInversed)}
             ${check(key + '.hasDayNightStripes','hasDayNightStripes',blind.hasDayNightStripes)}
+            ${check(key + '.useShadeLevels','useShadeLevels',blind.useShadeLevels)}
             ${entityField(key + '.contactSensors','blindContactSensors',blind.contactSensors?.join(', '),'binary_sensor',{
               attributes:'placeholder="binary_sensor.door"',multiple:true,classes:'door window opening garage_door',
             })}
@@ -273,7 +304,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     if (value === '' || (Array.isArray(value) && !value.length)) delete parent[key]
     else parent[key] = value
     dirty = true
-    if (key === 'sceneGrouping' || key === 'isBedroom') {
+    if (['sceneGrouping','isBedroom','outdoor'].includes(key)) {
       render(`[data-path="${path}"]`)
       return
     }
@@ -310,7 +341,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     if (!control || locked) return
     const {edit,item} = control.dataset
     let focus
-    if (edit === 'list' || edit === 'bulk') {
+    if (['list','settings','bulk'].includes(edit)) {
       if (!mayDiscard()) return
       start(edit)
       render(edit === 'list' ? '[data-edit="addZone"]' : '[data-path="settings.minTemp"]')
@@ -352,7 +383,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
         start(original ? 'zone' : id === undefined ? 'zone' : 'list',original)
         render('[data-path="zones.0.name"]')
       } else {
-        start('bulk')
+        start(mode)
         render('[data-path="settings.minTemp"]')
       }
       return
@@ -365,7 +396,12 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     event.preventDefault()
     if (locked) return
     if (mode === 'zone') {
-      await save(structuredClone(draft.zones[0]),true)
+      await save(structuredClone(draft.zones[0]),'zone')
+      return
+    }
+    if (mode === 'settings') {
+      const {settings,entities} = draft
+      await save(structuredClone({settings,entities}),'settings')
       return
     }
     const config = structuredClone(draft)
@@ -376,7 +412,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       while (used.has(String(nextId))) nextId++
       zone.id = nextId++
     }
-    await save(config)
+    await save(config,'full')
   })
 
   function reset() {
@@ -396,7 +432,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       const selected = current ?? saved?.zones.find(zone => String(zone.id) === zoneId)
       if (!selected || (mode === 'bulk' && !current) || (windowIndex >= 0 && !selected.solarMap?.windows[windowIndex]) ||
           (windowIndex === -1 && selected.solarMap?.windows.length >= 12)) return false
-      if (mode === 'list' || (mode === 'zone' && !current)) {
+      if (mode === 'list' || mode === 'settings' || (mode === 'zone' && !current)) {
         if (!mayDiscard()) return false
         start('zone',selected)
       }

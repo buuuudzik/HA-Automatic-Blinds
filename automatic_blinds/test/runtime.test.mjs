@@ -173,6 +173,7 @@ test('ingress saves configuration without changing control state and pauses on i
   })
   assert.equal(catalog.some(entity => entity.id === 'button.hidden'),false)
   assert.equal((await fetch(base + '/entity-picker.js')).status,200)
+  assert.equal((await fetch(base + '/solar-schedule.js')).status,200)
   const monitor = await fetch(base + '/api/conditions')
   assert.equal(monitor.status,200)
   assert.equal((await monitor.json()).forecastState,'missing')
@@ -200,10 +201,25 @@ test('ingress saves configuration without changing control state and pauses on i
   assert.equal((await write('PUT',updated)).status,200)
   assert.equal(runtime.status().armed,true)
   assert.deepEqual(runtime.configuration().config,updated)
+  const globalDraft = {settings:{...updated.settings,minTemp:26},entities:updated.entities}
+  await runtime.saveZone({...updated.zones[0],name:'Zone saved in another session'})
+  const editedZone = runtime.configuration().config.zones[0]
+  const settingsResult = await fetch(base + '/api/config/settings',{
+    method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({...globalDraft,zones:updated.zones}),
+  })
+  assert.equal(settingsResult.status,200)
+  assert.deepEqual(runtime.configuration().config,{...globalDraft,zones:[editedZone]})
+  assert.equal(runtime.status().armed,true)
+  const invalidSettings = await fetch(base + '/api/config/settings',{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings:{},entities:{}}),
+  })
+  assert.equal(invalidSettings.status,400)
+  const latest = runtime.configuration().config
   const restarted = start()
   t.after(() => restarted.stop())
   assert.equal(restarted.status().armed,true)
-  assert.deepEqual(restarted.configuration().config,updated)
+  assert.deepEqual(restarted.configuration().config,latest)
   assert.equal((await write('POST',config)).status,200)
   assert.equal(runtime.status().armed,false)
 })
@@ -410,6 +426,64 @@ test('room presence holds the position or closes the blind independently of sola
   sensorChange(presence,'off')
   await runtime.evaluate()
   assert.deepEqual(calls.map(call => call.service_data?.position),[0])
+})
+
+test('outdoor protection retracts on gusts, blocks a manual extension, and waits for valid wind data',async t => {
+  const {runtime,calls,snapshot,sensorChange} = fixture(t)
+  const input = structuredClone(config)
+  Object.assign(input.zones[0],{outdoor:true,windMax:42,windRetract:'closed'})
+  snapshot({scene:'on',position:100,extra:[
+    state(entities.weather,'windy',{wind_speed:8,wind_gust_speed:12,wind_speed_unit:'m/s'}),
+  ]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  assert.deepEqual(calls.map(call => call.service_data?.position),[0])
+  assert.equal(runtime.status().windProtections[0].wind,43.2)
+  assert.deepEqual(await runtime.moveZone({zoneId:'living-room',action:'open'}),{accepted:0,total:1,windBlocked:1})
+  sensorChange(entities.weather,'unavailable')
+  await runtime.evaluate()
+  assert.equal(runtime.status().windProtections[0].reason,'windUnavailable')
+  assert.deepEqual(await runtime.moveZone({zoneId:'living-room',action:'open'}),{accepted:0,total:1,windBlocked:1})
+  assert.equal(calls.length,1)
+  sensorChange(entities.weather,'sunny',{wind_speed:10,wind_speed_unit:'km/h'})
+  await runtime.evaluate()
+  assert.equal(runtime.status().windProtections.length,0)
+})
+
+test('wind protection leaves an open-contact interlock in control if their targets conflict',async t => {
+  const {runtime,calls,snapshot} = fixture(t)
+  const input = structuredClone(config)
+  const contact = 'binary_sensor.terrace'
+  Object.assign(input.zones[0],{outdoor:true,windMax:40,windRetract:'closed',contactSensors:[contact]})
+  snapshot({scene:'on',position:0,extra:[state(contact,'on'),state(entities.weather,'windy',{
+    wind_speed:50,wind_speed_unit:'km/h',
+  })]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  assert.deepEqual(calls.map(call => call.service_data?.position),[100])
+  assert.deepEqual(await runtime.moveZone({zoneId:'living-room',action:'close'}),{accepted:0,total:1,blocked:1})
+})
+
+test('a very loud opening gets its own batch even with all-at-once day grouping',async t => {
+  const {runtime,calls,snapshot,sceneChange,setTime} = fixture(t)
+  const input = structuredClone(config)
+  input.settings.sceneGrouping = 'all'
+  const first = input.zones[0].blinds[0]
+  Object.assign(first,{veryLoud:true,travelSeconds:5})
+  const quietCover = 'cover.quiet'
+  input.zones[0].blinds.push({...first,entityId:quietCover,veryLoud:false})
+  snapshot({scene:'off',position:0,extra:[state(quietCover,'closed',{current_position:0})]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  sceneChange('off','on')
+  await runtime.evaluate()
+  assert.deepEqual(calls.map(call => call.target.entity_id),[cover])
+  setTime(at + 4_999)
+  await runtime.evaluate()
+  assert.equal(calls.length,1)
+  setTime(at + 5_000)
+  await runtime.evaluate()
+  assert.deepEqual(calls.map(call => call.target.entity_id),[cover,quietCover])
 })
 
 test('night scene starts with the bedroom and automatically releases the next group',async t => {

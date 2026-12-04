@@ -29,6 +29,27 @@ function illuminance(value,unit) {
   if (unit === 'lx' || unit === undefined || unit === '') return number
 }
 
+const WIND_UNITS = new Map([['km/h',1],['m/s',3.6],['mph',1.609344],['kn',1.852],['kt',1.852],['ft/s',1.09728]])
+const NO_WIND_READING = new Set(['unavailable','unknown'])
+
+export function measuredWind(entities,states) {
+  function speed(value,unit) {
+    const number = numeric(value)
+    const factor = WIND_UNITS.get(unit)
+    return number >= 0 && factor !== undefined ? number * factor : undefined
+  }
+
+  const sensor = states.get(entities.windSpeed)
+  const weather = states.get(entities.weather)
+  const attributes = weather && !NO_WIND_READING.has(weather.state) ? weather.attributes : undefined
+  const values = [
+    speed(sensor?.state,sensor?.attributes?.unit_of_measurement),
+    speed(attributes?.wind_speed,attributes?.wind_speed_unit),
+    speed(attributes?.wind_gust_speed,attributes?.wind_speed_unit),
+  ].filter(value => value !== undefined)
+  return values.length ? Math.max(...values) : undefined
+}
+
 function dewPoint(temperature,humidity) {
   if (temperature === undefined || !(humidity > 0) || temperature <= -80 || temperature > 65) return
   const coefficient = Math.log(humidity / 100) + 17.62 * temperature / (243.12 + temperature)
@@ -109,7 +130,7 @@ export function createConditionsMonitor({ha,now,config,states,connected}) {
     const dew = dewPoint(live.temperature,live.humidity)
     const thermal = live.temperature === undefined ? 'missing' : live.temperature < 10 ? 'cold' :
       live.temperature >= 24 ? dew >= 17 ? 'warmHumid' : 'warm' : 'mild'
-    return {...live,dewPoint:dew,thermal,threshold,
+    return {...live,wind:connected() ? measuredWind(entities,states()) : undefined,dewPoint:dew,thermal,threshold,
       light:lightAssessment(points,threshold,now()),points}
   }
 

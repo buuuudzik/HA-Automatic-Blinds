@@ -27,6 +27,7 @@ export function conditionsView(data,{t,escape,language,timeZone}) {
       ${reading('humidity',data.humidity,'%',data.entities.humidity)}
       ${reading('porchIlluminance',data.lux,'lx',data.entities.porchIlluminance)}
       ${reading('dewPoint',data.dewPoint,'°C')}
+      ${reading('windSpeed',data.wind,'km/h',data.entities.windSpeed)}
     </dl>
     <p>${label('lightHint-' + state)}</p>
     ${data.thermal === 'missing' ? '' : `<p class="muted">${label('thermal-' + data.thermal)}</p>`}

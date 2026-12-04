@@ -54,17 +54,17 @@ export function solarTimestamp(value,timeZone) {
   return NaN
 }
 
-function sampleDay(latitude,longitude,dayKey,date) {
+function sampleDay(latitude,longitude,dayKey,date,stepMinutes = 5) {
   const anchor = Date.parse(date + 'T00:00:00Z')
   const points = []
-  for (let time = anchor - DAY; time <= anchor + DAY * 2; time += 5 * 60_000) {
+  for (let time = anchor - DAY; time <= anchor + DAY * 2; time += stepMinutes * 60_000) {
     if (dayKey(time) === date) points.push({...sunPosition(latitude,longitude,time),time})
   }
   return points
 }
 
-export function solarDayPath({latitude,longitude},timeZone,date) {
-  return {key:'todayPath',date,points:sampleDay(latitude,longitude,dateKeyFor(timeZone),date)}
+export function solarDayPath({latitude,longitude},timeZone,date,stepMinutes = 5) {
+  return {key:'todayPath',date,points:sampleDay(latitude,longitude,dateKeyFor(timeZone),date,stepMinutes)}
 }
 
 export function calculateSunPaths({latitude,longitude}, timeZone, now = Date.now()) {

@@ -1,5 +1,6 @@
 import { shadeDelayMinutes } from "../scene-movement.mjs";
-import { solarCell, windowLevel } from "../web/solar-grid.js";
+import { angleDiff, shadeLevels, solarExposure, solarGeometry } from "../web/solar-grid.js";
+import { sunPosition } from "../web/sun-paths.js";
 import type {
   BlindCommand,
   BlindConfig,
@@ -43,11 +44,7 @@ export const parseTimeToMinutes = (value: unknown): number | undefined => {
   return Number(match[1]) * 60 + Number(match[2]);
 };
 
-/** Różnica kątów znormalizowana do (-180, 180] */
-export const angleDiff = (azimuth: number, direction: number): number => {
-  const diff = ((((azimuth - direction) % 360) + 540) % 360) - 180;
-  return diff === -180 ? 180 : diff;
-};
+export { angleDiff };
 
 /**
  * Wewnętrznie pozycje to "zamknięcie": 0 = otwarta, 100 = zamknięta.
@@ -82,6 +79,9 @@ type ControlLocks = {
   zones?: ControlScope[];
 };
 type Gate = { result: string; reason: string };
+type SolarLocation = {latitude:number; longitude:number};
+type ZoneWeather = {temperature?:number; lux?:number; wind?:number; lightFor?:(threshold:number) => string};
+type SolarDecision = {shade:boolean; reason:string; level?:number; hold?:string};
 
 export class AutomaticBlinds {
   private inputs: ReturnType<typeof createInputs>;
@@ -98,6 +98,8 @@ export class AutomaticBlinds {
     private nightRetries: ReadonlySet<string> = new Set(),
     private shadeHolds: ReadonlyMap<string, {until?: number}> = new Map(),
     private porchLight?: string,
+    private location?: SolarLocation | null,
+    private zoneWeather?: ZoneWeather,
   ) {
     this.inputs = createInputs(states);
   }
@@ -291,17 +293,26 @@ export class AutomaticBlinds {
     });
   }
 
-  directDayShade(zone: BlindsZone, index: number, sceneStartedAt: number) {
+  directDayShade(zone: BlindsZone, index: number, sceneStartedAt: number, blind: BlindConfig) {
     const {settings} = this.config;
-    if (!settings.shadeDirectlyOnDay || shadeDelayMinutes(zone, settings) !== 0 ||
-        this.getSunGate(sceneStartedAt) || this.lockGate(this.locks.zones?.[index],"Zone","shade")) return;
-    const decision = this.shadeDecision(zone);
-    if (decision.shade) return { target: STRIPES_SHADE_CLOSEDNESS, reason: decision.reason };
+    const minElevation = blind.useShadeLevels ? 0 : MIN_SUN_ELEVATION;
+    if ((!blind.useShadeLevels && !blind.hasDayNightStripes) || !settings.shadeDirectlyOnDay ||
+        shadeDelayMinutes(zone, settings) !== 0 || this.getSunGate(sceneStartedAt) ||
+        this.sunElevationGate(minElevation) || this.lockGate(this.locks.zones?.[index],"Zone","shade")) return;
+    const decision = this.shadeDecision(zone,minElevation);
+    const target = this.solarTarget(zone,blind,decision);
+    if (target > 0 && !decision.hold && this.supportsSolarTarget(blind,target)) return {target,reason:decision.reason};
   }
 
-  supportsDirectShade(blind: BlindConfig): boolean {
+  private supportsSolarTarget(blind: BlindConfig, target: number): boolean {
     const features = this.inputs.getEntityAttribute(blind.entityId, "supported_features");
-    return Boolean(blind.hasDayNightStripes && (typeof features !== "number" || (features & 4)));
+    return typeof features !== "number" || Boolean(features & (4 | (target === 0 ? 1 : target === 100 ? 2 : 0)));
+  }
+
+  private solarTarget(zone: BlindsZone, blind: BlindConfig, decision: SolarDecision) {
+    if (!decision.shade) return 0;
+    if (blind.useShadeLevels) return shadeLevels(zone)[decision.level ?? 0];
+    return blind.hasDayNightStripes ? STRIPES_SHADE_CLOSEDNESS : 0;
   }
 
   /** Zmiana sceny: wszystkie rolety są ustawiane wprost (dzień = otwarte, noc = zamknięte) */
@@ -337,7 +348,6 @@ export class AutomaticBlinds {
         return;
       }
 
-      const directShade = scene === "day" && !zone.isBedroom ? this.directDayShade(zone,index,now) : undefined;
       zone.blinds.forEach((blind) => {
         const position = this.getPosition(blind);
         // Sypialnia nie otwiera się automatycznie w dzień
@@ -357,7 +367,7 @@ export class AutomaticBlinds {
           zoneSummary.blinds.push(this.nightBlind(blind,now,"Night scene: target is fully closed",false).summary);
           return;
         }
-        const shade = directShade && this.supportsDirectShade(blind) ? directShade : undefined;
+        const shade = scene === "day" ? this.directDayShade(zone,index,now,blind) : undefined;
         const target = shade?.target ?? closedness;
         commands.push(this.positionCommand(blind, target));
         zoneSummary.blinds.push({
@@ -403,7 +413,6 @@ export class AutomaticBlinds {
 
   /** Powód, dla którego korekta słońcem nie może teraz zmieniać rolet (undefined = może) */
   private getSunGate(at = this.now()): Gate | undefined {
-    const { entities } = this.config;
     if (!this.isEnabled()) {
       return { result: "disabled", reason: "automation disabled" };
     }
@@ -423,18 +432,17 @@ export class AutomaticBlinds {
       };
     }
 
-    if (this.porchLight === "variable" || this.porchLight === "settling") {
-      return { result:"weatherLightHold", reason:"weatherLightHold" };
-    }
+    return undefined;
+  }
 
+  private sunElevationGate(minimum: number): Gate | undefined {
     const elevation = this.getSunValue("elevation");
-    if (elevation === undefined || elevation < MIN_SUN_ELEVATION) {
+    if (elevation === undefined || elevation < minimum) {
       return {
-        result: `sun too low (el=${elevation ?? "?"} < ${MIN_SUN_ELEVATION})`,
-        reason: `sun too low (${elevation ?? "?"}° < ${MIN_SUN_ELEVATION}°) - solar correction paused`,
+        result: `sun too low (el=${elevation ?? "?"} < ${minimum})`,
+        reason: `sun too low (${elevation ?? "?"}° < ${minimum}°) - solar correction paused`,
       };
     }
-    return undefined;
   }
 
   private evaluate(trigger: "init" | "schedule"): Command[] {
@@ -449,6 +457,8 @@ export class AutomaticBlinds {
         }
       : undefined;
     const gate = sceneGate ?? this.getSunGate();
+    const lowSun = this.sunElevationGate(MIN_SUN_ELEVATION);
+    const belowHorizon = this.sunElevationGate(0);
     const night = this.getScene() === "night" || switchCommand?.payload.command === "off";
 
     const now = this.now();
@@ -484,14 +494,20 @@ export class AutomaticBlinds {
       const hold = this.shadeHolds.get(String(zone.id));
       const holdGate = hold ? {result:"waiting",reason:hold.until ?
         "Waiting after the day scene" : "Waiting for the day scene to finish"} : undefined;
-      const zoneGate = this.lockGate(this.locks.zones?.[index],"Zone","shade") ?? holdGate ?? gate;
-      const decision = this.shadeDecision(zone);
-      zoneSummary.shade = decision.shade;
-      zoneSummary.sunInWindow = decision.reason;
-      if (zoneGate) zoneSummary.reason = zoneGate.reason;
+      const legacy = this.shadeDecision(zone,MIN_SUN_ELEVATION);
+      const usesLevels = zone.blinds.some(blind => blind.useShadeLevels);
+      const zonal = usesLevels ? this.shadeDecision(zone,0) : legacy;
+      const baseZoneGate = this.lockGate(this.locks.zones?.[index],"Zone","shade") ?? holdGate ?? gate;
+      const reportGate = baseZoneGate ?? (usesLevels ? belowHorizon : lowSun);
+      zoneSummary.shade = zonal.shade;
+      zoneSummary.sunInWindow = zonal.reason;
+      if (reportGate || zonal.hold) zoneSummary.reason = reportGate?.reason ?? zonal.hold;
 
       zone.blinds.forEach((blind) => {
-        const result = this.sunCommand(blind, decision, now);
+        const decision = blind.useShadeLevels ? zonal : legacy;
+        const earlierGate = baseZoneGate ?? (blind.useShadeLevels ? belowHorizon : lowSun);
+        const zoneGate = earlierGate ?? (decision.hold ? {result:"waiting",reason:decision.hold} : undefined);
+        const result = this.sunCommand(zone,blind,decision,now);
         if (!zoneGate) {
           zoneSummary.blinds.push(result.summary);
           if (result.command) {
@@ -519,13 +535,14 @@ export class AutomaticBlinds {
         zoneSummary.blinds.push({
           ...summary,
           status: "waiting",
-          reason: `${zoneGate.reason}; ${wouldDo} (${decision.reason})`,
+          reason: !earlierGate ? zoneGate.reason : `${zoneGate.reason}; ${wouldDo} (${decision.reason})`,
         });
       });
     });
 
     const finalCommands: Command[] = switchCommand ? [switchCommand] : commands;
-    const result = night && commands.length ? "retrying night scene" : gate?.result ?? "evaluated";
+    const elevationGate = this.config.zones.some(zone => zone.blinds.some(blind => blind.useShadeLevels)) ? belowHorizon : lowSun;
+    const result = night && commands.length ? "retrying night scene" : (gate ?? elevationGate)?.result ?? "evaluated";
     const previous = this.saveSummary(
       trigger,
       result,
@@ -568,8 +585,9 @@ export class AutomaticBlinds {
   }
 
   private sunCommand(
+    zone: BlindsZone,
     blind: BlindConfig,
-    decision: { shade: boolean; reason: string },
+    decision: SolarDecision,
     now: number,
   ): { command?: BlindCommand; summary: BlindSummary } {
     const base = { name: blind.name, entityId: blind.entityId };
@@ -585,12 +603,12 @@ export class AutomaticBlinds {
 
     const current = this.getPosition(blind);
     const { shade } = decision;
-    const target =
-      shade && blind.hasDayNightStripes ? STRIPES_SHADE_CLOSEDNESS : 0;
+    const target = this.solarTarget(zone,blind,decision);
+    const tolerance = blind.useShadeLevels && target === 100 ? NIGHT_POSITION_TOLERANCE : POSITION_TOLERANCE;
     // Powód wybranego celu: dlaczego roleta ma być w tej pozycji
     const targetReason = !shade
       ? `target ${target}% (open): ${decision.reason}`
-      : blind.hasDayNightStripes
+      : blind.hasDayNightStripes || blind.useShadeLevels
         ? `target ${target}%: ${decision.reason}`
         : `target ${target}% (open): ${decision.reason}, blind has no day/night stripes`;
 
@@ -614,9 +632,13 @@ export class AutomaticBlinds {
       };
     }
 
+    if (blind.useShadeLevels && !this.supportsSolarTarget(blind,target)) {
+      return {summary:{...base,status:"waiting",position:current,target,reason:"shadePositionUnsupported"}};
+    }
+
     if (
       current !== undefined &&
-      Math.abs(current - target) <= POSITION_TOLERANCE
+      Math.abs(current - target) <= tolerance
     ) {
       return {
         summary: {
@@ -624,7 +646,7 @@ export class AutomaticBlinds {
           status: "in-target",
           position: current,
           target,
-          reason: `position within tolerance (±${POSITION_TOLERANCE}): ${targetReason}`,
+          reason: `position within tolerance (±${tolerance}): ${targetReason}`,
         },
       };
     }
@@ -641,59 +663,76 @@ export class AutomaticBlinds {
     };
   }
 
-  /** Czy słońce ma zasłaniać strefę, wraz z powodem do logów */
-  private shadeDecision(zone: BlindsZone): { shade: boolean; reason: string } {
-    if (this.porchLight === "dim") return { shade:false, reason:"weatherDim" };
-    const sun = zone.sunConfig;
-    const { entities, settings } = this.config;
-    const map = zone.solarMap?.enabled ? zone.solarMap : undefined;
-    if (!sun && !map) return { shade: false, reason: "no solar settings" };
-
-    const azimuth = this.getSunValue("azimuth");
-    const elevation = this.getSunValue("elevation");
-    if (azimuth === undefined || elevation === undefined) {
-      return { shade: false, reason: "sun position unavailable" };
-    }
-
-    let level = 0;
-    if (map) {
-      const cell = solarCell(azimuth, elevation);
-      level = windowLevel(map.windows, cell);
-      if (!level) return { shade: false, reason: "sun outside the combined window map" };
-    } else if (sun) {
-      const diff = angleDiff(azimuth, sun.azimuthDirection);
-      if (diff < sun.azimuthMinOffset || diff > sun.azimuthMaxOffset) {
-        return {
-          shade: false,
-          reason: `sun outside window (azimuth ${Math.round(azimuth)}°)`,
-        };
-      }
-      if (elevation < sun.elevationMin || elevation > sun.elevationMax) {
-        return {
-          shade: false,
-          reason: `sun outside elevation range (${Math.round(elevation)}°)`,
-        };
-      }
-    }
-
-    if (settings.minTemp !== undefined) {
+  private shadingWeatherGate(zone: BlindsZone): string | undefined {
+    const {entities,settings} = this.config;
+    if (zone.temperatureMin !== undefined) {
+      const temperature = this.zoneWeather?.temperature;
+      if (temperature === undefined) return "zoneTemperatureMissing";
+      if (temperature < zone.temperatureMin) return "zoneTemperatureBelow";
+    } else if (settings.minTemp !== undefined) {
       const temp = entities.temperature
         ? this.inputs.getEntityNumberValue(entities.temperature)
         : undefined;
       if (temp === undefined)
-        return { shade: false, reason: "temperature unavailable" };
+        return "temperature unavailable";
       if (temp < settings.minTemp) {
-        return {
-          shade: false,
-          reason: `too cold (${temp}° < ${settings.minTemp}°)`,
-        };
+        return `too cold (${temp}° < ${settings.minTemp}°)`;
       }
     }
 
-    if (entities.weather && this.inputs.getEntityStateValue(entities.weather) === "rainy") {
-      return { shade: false, reason: "rain detected" };
+    if (zone.windMax !== undefined && this.zoneWeather?.wind !== undefined && this.zoneWeather.wind >= zone.windMax) {
+      return "zoneWindAbove";
     }
-    return { shade: true, reason: map ? `sun in combined window map (level ${level}) → shading` : "sun in window → shading" };
+    if (entities.weather && this.inputs.getEntityStateValue(entities.weather) === "rainy") {
+      return "rain detected";
+    }
+  }
+
+  private shadeDecision(zone: BlindsZone, minElevation: number): SolarDecision {
+    const lux = this.zoneWeather?.lux;
+    const porchLight = zone.brightnessMin === undefined ? this.porchLight :
+      this.zoneWeather?.lightFor?.(zone.brightnessMin);
+    if (porchLight === "variable" || porchLight === "settling") {
+      return {shade:false,reason:"weatherLightHold",hold:"weatherLightHold"};
+    }
+    if (zone.brightnessMin !== undefined && lux === undefined) {
+      return {shade:false,reason:"zoneBrightnessMissing",hold:"zoneBrightnessMissing"};
+    }
+    if (porchLight === "dim" || (zone.brightnessMin !== undefined && lux !== undefined && lux < zone.brightnessMin)) {
+      return {shade:false,reason:zone.brightnessMin === undefined ? "weatherDim" : "zoneBrightnessBelow"};
+    }
+    const geometry = solarGeometry(zone);
+    if (!geometry) return {shade:false,reason:"no solar settings"};
+    const azimuth = this.getSunValue("azimuth");
+    const elevation = this.getSunValue("elevation");
+    if (azimuth === undefined || elevation === undefined) return {shade:false,reason:"sun position unavailable"};
+
+    const exposure = solarExposure(geometry,azimuth,elevation);
+    const decision = {...exposure,shade:exposure.level > 0};
+    const weatherGate = this.shadingWeatherGate(zone);
+    if (weatherGate) {
+      if (!decision.shade) return decision;
+      return {shade:false,reason:weatherGate,...(weatherGate === "zoneTemperatureMissing" ? {hold:weatherGate} : {})};
+    }
+    const minutes = zone.behaviour === "lazy" ? 30 : zone.behaviour === "normal" ? 15 : 0;
+    if (!minutes || !this.location) return decision;
+
+    const {latitude,longitude} = this.location;
+    const now = this.now();
+    const calculated = sunPosition(latitude,longitude,now);
+    // Anchor the calculated path to the live Home Assistant reading.
+    const deltaAzimuth = angleDiff(azimuth,calculated.azimuth);
+    const deltaElevation = elevation - calculated.elevation;
+    for (let minute = 1; minute <= minutes; minute++) {
+      const next = sunPosition(latitude,longitude,now + minute * MINUTE_MS);
+      const futureElevation = next.elevation + deltaElevation;
+      const futureShade = futureElevation >= minElevation &&
+        solarExposure(geometry,next.azimuth + deltaAzimuth,futureElevation).level > 0;
+      if (futureShade !== decision.shade) {
+        return {...decision,hold:`solarBrief${decision.shade ? "Shade" : "Gap"}${minutes}`};
+      }
+    }
+    return decision;
   }
 
   private positionCommand(

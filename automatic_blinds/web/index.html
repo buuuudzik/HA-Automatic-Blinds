@@ -41,9 +41,6 @@
     <div class="top-inner">
       <div class="brand"><span class="brand-icon"><svg class="icon" aria-hidden="true"><use href="#icon-blinds"></use></svg></span><h1>Automatic Blinds</h1></div>
       <div class="header-actions">
-        <select id="language" aria-label="Language">
-          <option value="auto">Automatic</option><option value="en">English</option><option value="pl">Polski</option><option value="de">Deutsch</option>
-        </select>
         <span id="connection" class="connection-status" role="status">
           <span class="connection-icon"><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg></span><span class="connection-label"></span>
         </span>
@@ -51,16 +48,30 @@
       <nav id="tabs" aria-label="Views">
         <button type="button" data-tab="overview"><svg class="icon" aria-hidden="true"><use href="#icon-overview"></use></svg><span></span></button>
         <button type="button" data-tab="conditions"><svg class="icon" aria-hidden="true"><use href="#icon-sun"></use></svg><span></span></button>
-        <button type="button" data-tab="history"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg><span></span></button>
-        <button type="button" data-tab="logs"><svg class="icon" aria-hidden="true"><use href="#icon-logs"></use></svg><span></span></button>
+        <button type="button" data-tab="solarSchedule"><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg><span></span></button>
+        <button type="button" data-tab="activity"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg><span></span></button>
         <button type="button" data-tab="widgets"><svg class="icon" aria-hidden="true"><use href="#icon-widgets"></use></svg><span></span></button>
         <button type="button" data-tab="photos"><svg class="icon" aria-hidden="true"><use href="#icon-compass"></use></svg><span></span></button>
-        <div class="nav-end"><button type="button" data-tab="configuration"><svg class="icon" aria-hidden="true"><use href="#icon-configuration"></use></svg><span></span></button></div>
+        <div class="nav-end">
+          <button type="button" data-tab="configuration"><svg class="icon" aria-hidden="true"><use href="#icon-configuration"></use></svg><span></span></button>
+          <button type="button" data-tab="guide" aria-label="Guide" title="Guide"><span aria-hidden="true">?</span></button>
+        </div>
       </nav>
     </div>
   </header>
   <p id="feedback" role="status" hidden></p>
-  <main><div id="view"></div><div id="config-editor" hidden></div><div id="widgets" hidden></div><div id="photo-converter" hidden></div></main>
+  <main>
+    <div id="view"></div>
+    <section class="panel interface-settings" id="interface-settings" hidden>
+      <label class="editor-field"><span id="language-label">Interface language</span>
+        <select id="language" aria-describedby="language-hint">
+          <option value="auto">As in Home Assistant</option><option value="en">English</option><option value="pl">Polski</option><option value="de">Deutsch</option>
+        </select>
+      </label>
+      <p class="muted" id="language-hint"></p>
+    </section>
+    <div id="config-editor" hidden></div><div id="widgets" hidden></div><div id="photo-converter" hidden></div>
+  </main>
   <dialog id="solar-map" aria-labelledby="solar-map-title"></dialog>
 </body>
 </html>

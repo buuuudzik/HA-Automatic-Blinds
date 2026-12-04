@@ -2,8 +2,8 @@ import {createHash} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 import {AutomaticBlinds, MANUAL_LOCK_MS, SUMMARY_KEY, isSceneCommand, fromDevicePosition, toDevicePosition} from './core.mjs'
-import {createConditionsMonitor} from './conditions.mjs'
-import {contactProtection,roomPolicies} from './room-rules.mjs'
+import {createConditionsMonitor,lightAssessment,measuredWind} from './conditions.mjs'
+import {contactProtection,outdoorProtection,roomPolicies} from './room-rules.mjs'
 import {coverMovement, isCommandMovement} from './cover-movement.mjs'
 import {exportConfig, validateConfig} from './configuration.mjs'
 import {bedroomDistance,DEFAULT_TRAVEL_SECONDS,sceneGroups,shadeDelayMinutes} from './scene-movement.mjs'
@@ -65,12 +65,37 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   let recordsDirty = false
 
   const conditions = createConditionsMonitor({ha,now,config:() => config,states:() => states,connected:() => connected})
-  const contacts = () => config?.zones.flatMap(zone => zone.blinds.map(blind => ({zone,blind}))) ?? []
+  const configuredBlinds = () => config?.zones.flatMap(zone => zone.blinds.map(blind => ({zone,blind}))) ?? []
   function contactFor(entityId,timestamp) {
     for (const zone of config?.zones ?? []) {
       const blind = zone.blinds.find(blind => blind.entityId === entityId)
       if (blind) return contactProtection(zone,blind,states,timestamp)
     }
+  }
+
+  const windReading = () => connected && config ? measuredWind(config.entities,states) : undefined
+
+  function windFor(entityId) {
+    const zone = config?.zones.find(zone => zone.outdoor && zone.blinds.some(blind => blind.entityId === entityId))
+    if (zone) return outdoorProtection(zone,windReading())
+  }
+
+  function movementBlock(entityId,target,timestamp) {
+    const contact = contactFor(entityId,timestamp)
+    if (contact && target > 0) return 'contactBlocked'
+    const wind = windFor(entityId)
+    if (wind && target !== wind.target && !contact?.open) return 'windBlocked'
+  }
+
+  function solarWeather(weather,timestamp) {
+    const lightFor = config.settings.usePorchForShading ?
+      threshold => lightAssessment(weather.points,threshold,timestamp).state : undefined
+    return {temperature:weather.temperature,lux:weather.lux,wind:weather.wind,lightFor}
+  }
+
+  function hasImmediateRules() {
+    return config?.zones.some(zone => zone.outdoor || zone.presenceSensor || zone.contactSensors?.length ||
+      zone.blinds.some(blind => blind.contactSensors?.length))
   }
 
   function allowScope(scope,feature,timestamp) {
@@ -192,18 +217,28 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     }
   }
 
-  async function enforceContacts(timestamp) {
+  async function enforceProtections(timestamp) {
     if (!data.armed) return
-    const entries = contacts().flatMap(({zone,blind}) => {
-      const protection = contactProtection(zone,blind,states,timestamp)
-      if (!protection?.open) return []
+    const wind = windReading()
+    const entries = configuredBlinds().flatMap(({zone,blind}) => {
+      const contact = contactProtection(zone,blind,states,timestamp)
+      const outdoor = outdoorProtection(zone,wind)
+      const safety = contact?.open ? {target:0,trigger:'contact',reason:contact.reason} :
+        outdoor?.reason === 'windRetractActive' && (outdoor.target === 0 || !contact) ?
+          {target:outdoor.target,trigger:'wind',reason:outdoor.reason} : undefined
+      if (!safety) return []
+      const {target,trigger,reason} = safety
       const state = states.get(blind.entityId)
       const position = state?.attributes?.current_position
-      if (state?.state === 'opening' || (state?.state !== 'closing' && (Number.isFinite(position) ?
-          fromDevicePosition(blind,position) === 0 : state?.state === 'open'))) return []
-      if (data.history.some(entry => entry.entityId === blind.entityId && entry.trigger === 'contact' &&
-          timestamp - Date.parse(entry.at) < (state?.state === 'closing' ? 8_000 : 60_000))) return []
-      return [directMovement(blind,0,{at:new Date(timestamp).toISOString(),trigger:'contact',reason:protection.reason})]
+      const desired = target === 0 ? 'open' : 'closed'
+      const movingToward = target === 0 ? 'opening' : 'closing'
+      const movingAway = target === 0 ? 'closing' : 'opening'
+      if (state?.state === movingToward || (state?.state !== movingAway && (Number.isFinite(position) ?
+          fromDevicePosition(blind,position) === target : state?.state === desired))) return []
+      if (data.history.some(entry => entry.entityId === blind.entityId && entry.trigger === trigger &&
+          entry.target === target && !['contactBlocked','windBlocked'].includes(entry.error) &&
+          timestamp - Date.parse(entry.at) < (state?.state === movingAway ? 8_000 : 60_000))) return []
+      return [directMovement(blind,target,{at:new Date(timestamp).toISOString(),trigger,reason})]
     })
     for (const entry of entries) record('history',entry)
     await sendEntries(entries)
@@ -257,9 +292,9 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     if (manualAt > plan.startedAt || (plan.scene === 'night' && manualAt + MANUAL_LOCK_MS > timestamp)) return
     const policy = rules.get(entry.zoneId)
     if (policy?.hold || (policy?.target !== undefined && !roomRuleAllowed(zone,plan.scene,timestamp))) return
-    const shade = engine?.supportsDirectShade(blind) ? engine.directDayShade(zone,index,plan.startedAt) : undefined
+    const shade = engine?.directDayShade(zone,index,plan.startedAt,blind)
     const target = policy?.target ?? (plan.scene === 'day' ? shade?.target ?? 0 : 100)
-    if (target > 0 && contactFor(blind.entityId,timestamp)) return
+    if (windFor(blind.entityId) || movementBlock(blind.entityId,target,timestamp)) return
     const reason = policy?.target !== undefined ? policy.reason : shade ? 'Day scene: direct shading · ' + shade.reason :
       target !== entry.target ? plan.scene === 'day' ? 'Day scene: opening' : 'Night scene: target is fully closed' : entry.reason
     const current = directMovement(blind,target,{...entry,reason})
@@ -284,11 +319,12 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     while (!stopped && connected && plan.groups.length && data.sceneBusyUntil <= now() &&
         scenePlanMatches(plan,states.get(config.entities.dayNightScene))) {
       const timestamp = now()
+      const weather = conditions.measured()
       const engine = plan.scene === 'day' && config.settings.shadeDirectlyOnDay ?
         new AutomaticBlinds(config,() => timestamp,undefined,states,clock,undefined,
           {global:data.locks.global,zones:config.zones.map(zoneLock)},undefined,undefined,undefined,
-          config.settings.usePorchForShading ? conditions.measured().light.state : undefined) : undefined
-      const rules = roomPolicies(config,states,conditions.measured())
+          config.settings.usePorchForShading ? weather.light.state : undefined,location,solarWeather(weather,timestamp)) : undefined
+      const rules = roomPolicies(config,states,weather)
       const movements = plan.groups.shift().map(entry => sceneMovement(entry,plan,timestamp,engine,rules)).filter(Boolean)
       if (!movements.length) continue
       const pending = movements.filter(entry => entry.status === 'pending')
@@ -321,7 +357,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     const zoneByBlind = new Map(config.zones.flatMap(zone => zone.blinds.map(blind => [blind.entityId,zone])))
     const movements = entries.map(entry => {
       const zone = zoneByBlind.get(entry.entityId)
-      return {...entry,zoneId:String(zone.id),distance:bedroomDistance(zone)}
+      return {...entry,zoneId:String(zone.id),distance:bedroomDistance(zone),
+        veryLoud:zone.veryLoud || blinds.get(entry.entityId)?.veryLoud}
     })
     const epoch = sceneEpochFor(state)
     const groups = sceneGroups(movements,scene,config.settings)
@@ -334,7 +371,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   async function run(trigger, scene, summaryOnly = false) {
     if (!connected || !config) return
     const timestamp = now()
-    if (!summaryOnly) await enforceContacts(timestamp)
+    if (!summaryOnly) await enforceProtections(timestamp)
     if (!scene && !summaryOnly && data.scenePlan) await advanceScenePlan()
     const seenScene = states.get(config.entities.dayNightScene)
     if (!sceneState(seenScene?.state)) return
@@ -347,25 +384,29 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     const values = new Map([[SUMMARY_KEY,data.summary]])
     const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
     const locks = {global:data.locks.global,zones:config.zones.map(zoneLock)}
+    const weather = conditions.measured()
     const engine = new AutomaticBlinds(
       config, () => timestamp, store, states, clock,
       (source,message) => log('debug',source,message), locks, data.manualMoves, nightCorrections, shadeHolds(timestamp,seenScene),
-      config.settings.usePorchForShading ? conditions.measured().light.state : undefined,
+      config.settings.usePorchForShading ? weather.light.state : undefined,location,solarWeather(weather,timestamp),
     )
     const commands = scene ? engine.onSceneChange(scene) : engine.onScheduleEvent()
     const summary = {...store.get(SUMMARY_KEY), armed:data.armed}
     const managed = new Map()
-    const rules = roomPolicies(config,states,conditions.measured())
+    const rules = roomPolicies(config,states,weather)
     for (const [index,zone] of config.zones.entries()) {
       const policy = rules.get(String(zone.id))
+      const wind = outdoorProtection(zone,weather.wind)
       for (const [blindIndex,blind] of zone.blinds.entries()) {
         const protection = contactProtection(zone,blind,states,timestamp)
         const report = summary.zones?.[index]?.blinds[blindIndex]
         if (protection && report) {
           Object.assign(report,{status:'waiting',target:protection.open ? 0 : undefined,reason:protection.reason})
+        } else if (wind && report) {
+          Object.assign(report,{status:'waiting',target:wind.target,reason:wind.reason})
         }
         if (!policy?.hold && policy?.target === undefined) continue
-        managed.set(blind.entityId,{policy,protection,blind,report,zone})
+        managed.set(blind.entityId,{policy,protection:protection ?? wind,blind,report,zone})
       }
     }
     data.summary = summary
@@ -382,13 +423,14 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const afterManual = followingUp && manualAt !== undefined && manualAt + MANUAL_LOCK_MS <= timestamp
       const nativeClose = nightCommand && followingUp && (states.get(entityId)?.attributes?.supported_features & 2)
       const source = afterManual ? 'night-manual-expiry' : followingUp ? 'scene-retry' : trigger
-      if (!scene && (managed.has(entityId) || (fromDevicePosition(blinds.get(entityId),payload.data.position) > 0 && contactFor(entityId,timestamp)))) return []
+      const target = scene ? undefined : fromDevicePosition(blinds.get(entityId),payload.data.position)
+      if (!scene && (managed.has(entityId) || windFor(entityId) || movementBlock(entityId,target,timestamp))) return []
       return [{
         at:summary.at, trigger:source, entityId,
         nightEpoch:nightCommand ? nightEpoch : undefined,
-        service:nativeClose ? 'close_cover' : nightCommand ? endpointService(entityId,100) : undefined,
+        service:nativeClose ? 'close_cover' : !scene ? endpointService(entityId,target) : undefined,
         name:decision?.name, previous:decision?.position,
-        target:scene ? undefined : fromDevicePosition(blinds.get(entityId),payload.data.position),
+        target,
         position:scene ? undefined : payload.data.position,
         scene:scene ? payload.command : undefined,
         reason:scene ? summary.result : decision?.reason,
@@ -433,9 +475,10 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   async function sendEntries(entries) {
     await Promise.all(entries.filter(entry => entry.status === 'pending').map(async entry => {
       const startedAt = now()
-      if (!entry.scene && entry.target > 0 && contactFor(entry.entityId,startedAt)) {
+      const blocked = !entry.scene && movementBlock(entry.entityId,entry.target,startedAt)
+      if (blocked) {
         entry.status = 'error'
-        entry.error = 'contactBlocked'
+        entry.error = blocked
         return
       }
       entry.sentAt = new Date(startedAt).toISOString()
@@ -509,7 +552,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         log('info','app','Connected to Home Assistant')
         save()
         if (data.armed && (data.scenePlan || nightEpochFor(states.get(config?.entities.dayNightScene)) ||
-            config?.zones.some(zone => zone.presenceSensor || zone.contactSensors?.length || zone.blinds.some(blind => blind.contactSensors?.length)))) await run('schedule')
+            hasImmediateRules())) await run('schedule')
       })
     },
     connection(active, reason) {
@@ -534,12 +577,19 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         if (changed) enqueue(async () => {
           if (movement) trackMovement(id,movement)
           if (data.armed && (nightEpochFor(states.get(config?.entities.dayNightScene)) ||
-              contactFor(id,now())?.open)) await run('schedule')
+              contactFor(id,now())?.open || windFor(id)?.reason === 'windRetractActive')) await run('schedule')
         })
       }
       if (state?.state !== previous?.state && config?.zones.some(zone => zone.presenceSensor === id ||
           zone.contactSensors?.includes(id) || zone.blinds.some(blind => blind.contactSensors?.includes(id)))) {
         enqueue(() => run('schedule'))
+      }
+      if (config?.zones.some(zone => zone.outdoor) &&
+          (id === config.entities.windSpeed || id === config.entities.weather)) {
+        const windChanged = state?.state !== previous?.state ||
+          ['wind_speed','wind_gust_speed','wind_speed_unit','unit_of_measurement']
+            .some(key => state?.attributes?.[key] !== previous?.attributes?.[key])
+        if (windChanged) enqueue(() => run('schedule'))
       }
       if (id === config?.entities.dayNightScene) scheduleManualExpiry()
       if (id === config?.entities.dayNightScene && sceneState(old?.state) &&
@@ -655,10 +705,14 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       return {
         connected, connectionError, storageError, timeZone, armed:data.armed,
         locks:data.locks, clockAt:now(),
-        contactProtections:config ? contacts().flatMap(({zone,blind}) => {
+        contactProtections:config ? configuredBlinds().flatMap(({zone,blind}) => {
           const protection = contactProtection(zone,blind,states,now())
           return protection ? [{zoneId:String(zone.id),entityId:blind.entityId,...protection}] : []
         }) : [],
+        windProtections:(config?.zones ?? []).flatMap(zone => {
+          const protection = outdoorProtection(zone,windReading())
+          return protection ? [{zoneId:String(zone.id),...protection}] : []
+        }),
         roomConditions:Array.from(roomPolicies(config,connected ? states : new Map(),conditions.measured()),([zoneId,policy]) => ({zoneId,...policy})),
         shadingHolds:config ? Array.from(shadeHolds(now(),states.get(config.entities.dayNightScene)),
           ([zoneId,{until}]) => ({zoneId,until})) : [],
@@ -673,6 +727,13 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     },
     import(value) { return replaceConfiguration(value,{pause:true}) },
     saveConfiguration(value) { return replaceConfiguration(value,{pause:false}) },
+    saveSettings(value) {
+      return enqueue(() => {
+        if (!config) throw new Error('Import a configuration first.')
+        const next = validateConfig({settings:value?.settings,entities:value?.entities,zones:config.zones})
+        commitConfiguration(next,false)
+      })
+    },
     saveZone(value) {
       return enqueue(() => {
         if (!config || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid zone.')
@@ -701,7 +762,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         scheduleManualExpiry()
         scheduleSceneGroup()
         if (value && (data.scenePlan || nightEpochFor(states.get(config?.entities.dayNightScene)) ||
-            config?.zones.some(zone => zone.presenceSensor || zone.contactSensors?.length || zone.blinds.some(blind => blind.contactSensors?.length)))) return run('schedule')
+            hasImmediateRules())) return run('schedule')
       })
     },
     resumeNightBlind({zoneId,entityId} = {}) {
@@ -747,8 +808,9 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         save()
         await sendEntries(entries)
         const blocked = entries.filter(entry => entry.error === 'contactBlocked').length
+        const windBlocked = entries.filter(entry => entry.error === 'windBlocked').length
         return {accepted:entries.filter(entry => entry.status === 'accepted').length,total:entries.length,
-          ...(blocked ? {blocked} : {})}
+          ...(blocked ? {blocked} : {}),...(windBlocked ? {windBlocked} : {})}
       })
     },
     changeLock(value) {

@@ -15,7 +15,7 @@ const assets = new Map([
   ['app.js', ['app.js','text/javascript']],
   ['config-editor.js', ['config-editor.js','text/javascript']],
   ['entity-picker.js', ['entity-picker.js','text/javascript']],
-  ...['solar-grid.js','solar-map.js','sun-paths.js','sun-marker.js','conditions-view.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js','photo-converter.js','photo-projection.js'].map(file => [file,[file,'text/javascript']]),
+  ...['solar-grid.js','solar-map.js','sun-paths.js','sun-marker.js','solar-schedule.js','conditions-view.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js','photo-converter.js','photo-projection.js'].map(file => [file,[file,'text/javascript']]),
   ['translations.js', ['translations.js','text/javascript']],
   ['style.css', ['style.css','text/css']],
 ])
@@ -87,6 +87,10 @@ export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassist
         const configuration = await body(request)
         if (request.method === 'PUT') await runtime.saveConfiguration(configuration)
         else await runtime.import(configuration)
+        return json(response,200,{ok:true})
+      }
+      if (request.method === 'PUT' && path === 'api/config/settings') {
+        await runtime.saveSettings(await body(request))
         return json(response,200,{ok:true})
       }
       if (request.method === 'PUT' && path === 'api/config/zone') {

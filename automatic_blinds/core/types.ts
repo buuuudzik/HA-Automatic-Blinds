@@ -2,10 +2,12 @@ export type BlindConfig = {
   name: string;
   entityId: string;
   travelSeconds?: number;
+  veryLoud?: boolean;
   deviceType?: "aqara" | "ble" | string;
   // true: pozycja urządzenia 100 = otwarte, 0 = zamknięte
   positionInversed?: boolean;
   hasDayNightStripes?: boolean;
+  useShadeLevels?: boolean;
   appearance?: "roller" | "zebra" | "venetian" | "pleated" | "curtain" | "shutter";
   movement?: "top" | "bottom" | "left" | "right" | "split" | "center";
 };
@@ -21,8 +23,19 @@ export type SunConfig = {
 export type BlindsZone = {
   id: number | string;
   name: string;
+  notes?: string;
   enabled?: boolean;
   bedroomDistance?: number;
+  behaviour?: "lazy" | "normal" | "fast";
+  brightnessMin?: number;
+  shadeLow?: number;
+  shadeMedium?: number;
+  shadeHigh?: number;
+  temperatureMin?: number;
+  windMax?: number;
+  outdoor?: boolean;
+  veryLoud?: boolean;
+  windRetract?: "open" | "closed";
   shadeDelayMinutes?: number;
   isBedroom?: boolean; // w dzień rolety nie otwierają się automatycznie
   logging?: boolean;
@@ -40,6 +53,7 @@ export type BlindsEntities = {
   daySceneHour: string; // input_datetime (HH:MM[:SS])
   nightSceneHour: string;
   weather?: string;
+  windSpeed?: string;
 };
 
 export type BlindsSettings = {
