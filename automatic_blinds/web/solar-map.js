@@ -2,7 +2,7 @@ import {
   AZIMUTH_STEP, BANDS, CELLS, ELEVATION_STEP, EMPTY_MASK, MAX_IMAGE_LENGTH, SEGMENTS,
   combineWindows, continuousSolarRange, normalizeAzimuth, solarCell,
 } from './solar-grid.js'
-import {PATH_COLORS,pathsFor} from './sun-paths.js'
+import {localSolarTime,PATH_COLORS,pathsFor,solarDayPath,solarTimestamp,sunPosition} from './sun-paths.js'
 
 const SIZE = 660
 const CENTER = SIZE / 2
@@ -175,32 +175,26 @@ function drawPath(g,path,width) {
   g.setLineDash([])
 }
 
-function drawSun(g,sun,radius,width) {
-  if (solarCell(sun?.azimuth,sun?.elevation) < 0) return
-  g.beginPath()
-  g.arc(...point(sun.azimuth,sun.elevation),radius,0,Math.PI * 2)
-  g.fillStyle = '#ffe46a'
-  g.fill()
-  g.lineWidth = width
-  g.strokeStyle = '#161e1c'
-  g.stroke()
-}
-
-function drawMiniSun(g,sun) {
+function drawSun(g,sun,compact = false) {
   if (!Number.isFinite(sun?.azimuth) || !Number.isFinite(sun?.elevation) || sun.elevation > 90) return
   const belowHorizon = sun.elevation < 0
-  // Leave room for the rays so the marker stays readable at the rim.
-  const [x,y] = point(sun.azimuth,Math.max(sun.elevation,9))
+  const scale = compact ? 2 : 1
+  const [x,y] = point(sun.azimuth,Math.max(sun.elevation,compact ? 5 : 0))
   g.save()
+  g.translate(x,y)
+  g.scale(scale,scale)
   g.beginPath()
-  g.arc(x,y,23,0,Math.PI*2)
-  g.fillStyle = '#142322d9'
+  g.arc(0,0,20,0,Math.PI * 2)
+  g.fillStyle = '#142322'
   g.fill()
+  g.strokeStyle = '#fff'
+  g.lineWidth = 1.5
+  g.stroke()
   g.beginPath()
-  g.arc(x,y,10,0,Math.PI*2)
-  g.strokeStyle = belowHorizon ? '#eed9a3' : '#ffe46a'
-  g.lineWidth = 4
-  if (belowHorizon) g.setLineDash([6,4])
+  g.arc(0,0,7,0,Math.PI * 2)
+  g.strokeStyle = '#ffe46a'
+  g.lineWidth = 2.5
+  if (belowHorizon) g.setLineDash([4,3])
   else {
     g.fillStyle = '#ffe46a'
     g.fill()
@@ -209,13 +203,18 @@ function drawMiniSun(g,sun) {
   if (!belowHorizon) {
     g.beginPath()
     for (let angle = 0; angle < 360; angle += 45) {
-      const cos = Math.cos(angle*RAD), sin = Math.sin(angle*RAD)
-      g.moveTo(x+15*cos,y+15*sin)
-      g.lineTo(x+21*cos,y+21*sin)
+      const cos = Math.cos(angle * RAD), sin = Math.sin(angle * RAD)
+      g.moveTo(12 * cos,12 * sin)
+      g.lineTo(16 * cos,16 * sin)
     }
     g.stroke()
   }
   g.restore()
+}
+
+function currentSun({sun,location}) {
+  if ([sun?.azimuth,sun?.elevation].every(Number.isFinite)) return sun
+  if (location) return sunPosition(location.latitude,location.longitude,Date.now())
 }
 
 function drawCompass(g,color,compact = false) {
@@ -284,7 +283,7 @@ export function drawZonePreview(node,zone,environment) {
     if (path) drawPath(g,path,7)
     g.restore()
     drawCompass(g,'#fff',true)
-    drawMiniSun(g,environment.sun)
+    drawSun(g,currentSun(environment),true)
   }
 
   paint()
@@ -311,6 +310,10 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   let loading = false
   let issue = ''
   let paths = []
+  let simulationTime = ''
+  let simulatedSun
+  let simulatedPath
+  let simulationPathKey
   let frame
 
   const field = (label, markup) => `<label class="editor-field">${escape(t(label))}${markup}</label>`
@@ -320,6 +323,21 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   const active = () => model.windows[index]
   const polar = () => dialog.querySelector('canvas')
 
+  function updateSimulation() {
+    simulatedSun = undefined
+    if (!simulationTime || !environment.location) return
+    const {location,timeZone} = environment
+    const time = solarTimestamp(simulationTime,timeZone)
+    if (!Number.isFinite(time)) return
+    simulatedSun = sunPosition(location.latitude,location.longitude,time)
+    const date = simulationTime.split('T')[0]
+    const key = JSON.stringify([location,timeZone,date])
+    if (key !== simulationPathKey) {
+      simulatedPath = solarDayPath(location,timeZone,date)
+      simulationPathKey = key
+    }
+  }
+
   function render() {
     const win = active()
     dialog.innerHTML = `<header class="zone-head"><h2 id="solar-map-title">${icon('sun')}${escape(t('zoneMap'))} · ${escape(zone)}</h2>
@@ -328,12 +346,19 @@ export function createSolarMap(dialog,{t,escape,icon}) {
         <div class="solar-figure">
           <canvas width="${SIZE}" height="${SIZE}" tabindex="0" aria-label="${escape(t('mapCanvasLabel'))}"></canvas>
           <div class="solar-legend">${Object.entries(PATH_COLORS).map(([key]) =>
-            `<span data-path-key="${key}">${escape(t(key))}<small></small></span>`).join('')}</div>
+            `<span data-path-key="${key}"><b></b><small></small></span>`).join('')}</div>
           <p class="solar-range-readout" id="map-range" hidden></p>
           <p class="muted" id="map-location-hint" hidden></p>
           <output class="solar-cell-status"></output>
         </div>
         <div class="solar-tools">
+          ${environment.location ? `<fieldset>
+            <legend>${escape(t('mapSimulation'))}</legend>
+            ${field('mapSimulationTime',`<input id="map-simulation-time" type="datetime-local" value="${escape(simulationTime || localSolarTime(Date.now(),environment.timeZone))}" aria-describedby="map-simulation-zone">`)}
+            <small class="muted" id="map-simulation-zone">${escape(environment.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)}</small>
+            <div class="actions">${action('live','mapLive','sun')}</div>
+          </fieldset>` : ''}
+          <output id="map-sun-status" class="solar-sun-status" aria-live="polite"></output>
           ${model.windows.length ? field('mapWindow',`<select id="map-window">${model.windows.map((w,i) => option(i,w.name || t('mapWindow') + ' ' + (i + 1),index === i)).join('')}</select>`) : ''}
           ${model.windows.length ? toggle('map-combined','combinedMap',combined) : ''}
           ${edit ? `${toggle('map-enabled','mapUseForControl',model.enabled)}
@@ -360,6 +385,24 @@ export function createSolarMap(dialog,{t,escape,icon}) {
       </div>`
     updateStatus()
     requestDraw()
+  }
+
+  function updateSunStatus() {
+    const status = dialog.querySelector('#map-sun-status')
+    const sun = simulationTime ? simulatedSun : currentSun(environment)
+    const label = t(simulationTime ? 'mapSimulatedSun' : 'mapLiveSun')
+    const text = sun ?
+      `${label} · Az ${sun.azimuth.toFixed(1)}° · El ${sun.elevation.toFixed(1)}°${sun.elevation < 0 ? ' · ' + t('mapBelowHorizon') : ''}` :
+      t(simulationTime ? 'mapInvalidTime' : 'mapSunUnavailable')
+    if (status.textContent !== text) status.textContent = text
+    const live = dialog.querySelector('[data-map="live"]')
+    if (live) live.disabled = !simulationTime
+    for (const path of paths) {
+      const item = dialog.querySelector(`[data-path-key="${path.key}"]`)
+      const simulated = path.key === 'todayPath' && simulatedSun
+      item.querySelector('b').textContent = t(simulated ? 'mapSimulatedPath' : path.key)
+      item.querySelector('small').textContent = ' ' + (simulated ? simulatedPath.date : path.date)
+    }
   }
 
   function updateStatus() {
@@ -391,9 +434,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     const locationHint = dialog.querySelector('#map-location-hint')
     locationHint.hidden = Boolean(paths.length)
     locationHint.textContent = t('mapNoLocation')
-    for (const path of paths) {
-      dialog.querySelector(`[data-path-key="${path.key}"] small`).textContent = ' ' + path.date
-    }
+    updateSunStatus()
   }
 
   function requestDraw() {
@@ -452,8 +493,10 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     }
     g.stroke()
     drawRange(g,continuousSolarRange(settings),model.enabled)
-    for (const path of paths) drawPath(g,path,path.key === 'todayPath' ? 3 : 2)
-    drawSun(g,environment.sun,6,2)
+    for (const path of paths) {
+      const daily = path.key === 'todayPath'
+      drawPath(g,daily && simulatedSun ? simulatedPath : path,daily ? 3 : 2)
+    }
     if (cursor >= 0) {
       const [azimuth,elevation] = decode(cursor)
       g.strokeStyle = '#fff'
@@ -462,6 +505,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     }
     g.restore()
     drawCompass(g,getComputedStyle(dialog).color)
+    drawSun(g,simulationTime ? simulatedSun : currentSun(environment))
   }
 
   function coordinates(event) {
@@ -547,6 +591,10 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   dialog.addEventListener('input',event => {
     const {id,checked,value} = event.target
     const win = active()
+    if (id === 'map-simulation-time') {
+      simulationTime = value
+      updateSimulation()
+    }
     if (id === 'map-name' && win) {
       win.name = value
       dialog.querySelector('#map-window').selectedOptions[0].textContent = value || t('mapWindow')
@@ -601,6 +649,16 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     const {map:action} = target.dataset
     const win = active()
     if (action === 'close') return dialog.close()
+    if (action === 'live') {
+      simulationTime = ''
+      updateSimulation()
+      const input = dialog.querySelector('#map-simulation-time')
+      input.value = localSolarTime(Date.now(),environment.timeZone)
+      updateSunStatus()
+      requestDraw()
+      input.focus()
+      return
+    }
     if (!edit) return
     issue = ''
     if (action === 'add') {
@@ -645,6 +703,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   function update(next) {
     environment = next
     paths = pathsFor(environment)
+    updateSimulation()
     if (dialog.open) {
       updateStatus()
       requestDraw()
@@ -665,6 +724,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
       cursor = -1
       loading = false
       undo = []
+      simulationTime = ''
       update(environment)
       render()
       dialog.showModal()

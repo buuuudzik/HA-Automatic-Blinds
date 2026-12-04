@@ -24,15 +24,48 @@ export function sunPosition(latitude, longitude, time) {
   }
 }
 
-export function calculateSunPaths({latitude,longitude}, timeZone, now = Date.now()) {
-  const format = new Intl.DateTimeFormat('en-CA', {timeZone, year:'numeric', month:'2-digit', day:'2-digit'})
-  const dayKey = time => {
-    const parts = Object.fromEntries(format.formatToParts(time).map(({type,value}) => [type,value]))
-    return parts.year + '-' + parts.month + '-' + parts.day
+function dateKeyFor(timeZone) {
+  const format = new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'})
+  return time => format.format(time)
+}
+
+export function localSolarTime(time,timeZone) {
+  const format = new Intl.DateTimeFormat('sv-SE',{
+    timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23',
+  })
+  return format.format(time).replace(' ','T')
+}
+
+export function solarTimestamp(value,timeZone) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return NaN
+  const local = Date.parse(value + 'Z')
+  if (!Number.isFinite(local)) return NaN
+  // Check both offsets around a clock change, choosing the earlier repeated time.
+  for (const probe of [local - DAY,local + DAY]) {
+    const offset = Date.parse(localSolarTime(probe,timeZone) + 'Z') - probe
+    const time = local - offset
+    if (localSolarTime(time,timeZone) === value) return time
   }
+  return NaN
+}
+
+function sampleDay(latitude,longitude,dayKey,date) {
+  const anchor = Date.parse(date + 'T00:00:00Z')
+  const points = []
+  for (let time = anchor - DAY; time <= anchor + DAY * 2; time += 5 * 60_000) {
+    if (dayKey(time) === date) points.push({...sunPosition(latitude,longitude,time),time})
+  }
+  return points
+}
+
+export function solarDayPath({latitude,longitude},timeZone,date) {
+  return {key:'todayPath',date,points:sampleDay(latitude,longitude,dateKeyFor(timeZone),date)}
+}
+
+export function calculateSunPaths({latitude,longitude}, timeZone, now = Date.now()) {
+  const dayKey = dateKeyFor(timeZone)
   const date = dayKey(now)
   const year = Number(date.slice(0,4))
-  const localDate = Date.parse(date + 'T00:00:00Z')
   let min
   let max
   for (let day = Date.UTC(year,0,1); day < Date.UTC(year + 1,0,1); day += DAY) {
@@ -42,19 +75,10 @@ export function calculateSunPaths({latitude,longitude}, timeZone, now = Date.now
     if (!max || noonElevation > max.elevation) max = {time,elevation:noonElevation}
   }
 
-  function sample(anchor,targetDate) {
-    const points = []
-    for (let time = anchor - DAY; time <= anchor + DAY * 2; time += 5 * 60_000) {
-      if (dayKey(time) !== targetDate) continue
-      points.push({...sunPosition(latitude,longitude,time),time})
-    }
-    return points
-  }
-
   return [
-    {key:'minPath', date:dayKey(min.time), points:sample(min.time,dayKey(min.time))},
-    {key:'maxPath', date:dayKey(max.time), points:sample(max.time,dayKey(max.time))},
-    {key:'todayPath', date, points:sample(localDate,date)},
+    {key:'minPath', date:dayKey(min.time), points:sampleDay(latitude,longitude,dayKey,dayKey(min.time))},
+    {key:'maxPath', date:dayKey(max.time), points:sampleDay(latitude,longitude,dayKey,dayKey(max.time))},
+    {key:'todayPath', date, points:sampleDay(latitude,longitude,dayKey,date)},
   ]
 }
 

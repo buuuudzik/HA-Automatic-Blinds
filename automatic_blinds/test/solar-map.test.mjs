@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {AutomaticBlinds, createMemoryStore} from '../core.mjs'
 import {validateConfig} from '../configuration.mjs'
 import {CELLS, EMPTY_MASK, combineWindows, continuousSolarRange, solarCell} from '../web/solar-grid.js'
-import {calculateSunPaths} from '../web/sun-paths.js'
+import {calculateSunPaths,localSolarTime,solarDayPath,solarTimestamp} from '../web/sun-paths.js'
 
 const base = JSON.parse(readFileSync(new URL('../../examples/basic.json',import.meta.url)))
 const window = (index,level) => ({
@@ -69,4 +69,18 @@ test('continuous range keeps the clockwise span across north without rounding to
     ...range,azimuthMinOffset:-200,azimuthMaxOffset:200,elevationMin:-10,elevationMax:110,
   }),{start:175.5,span:360,lower:0,upper:90})
   assert.equal(continuousSolarRange({...range,azimuthMinOffset:50}),null)
+})
+
+
+test('simulation uses the Home Assistant clock through daylight-saving changes',() => {
+  const zone = 'Europe/Warsaw'
+  const location = {latitude:52.23,longitude:21.01}
+  const summer = Date.parse('2026-06-21T11:00Z')
+  assert.equal(localSolarTime(summer,zone),'2026-06-21T13:00')
+  assert.equal(solarTimestamp('2026-06-21T13:00',zone),summer)
+  assert.equal(solarTimestamp('2026-12-04T13:00',zone),Date.parse('2026-12-04T12:00Z'))
+  assert.ok(Number.isNaN(solarTimestamp('2026-03-29T02:30',zone)))
+  assert.equal(solarTimestamp('2026-10-25T02:30',zone),Date.parse('2026-10-25T00:30Z'))
+  assert.equal(solarDayPath(location,zone,'2026-03-29').points.length,276)
+  assert.equal(solarDayPath(location,zone,'2026-10-25').points.length,300)
 })

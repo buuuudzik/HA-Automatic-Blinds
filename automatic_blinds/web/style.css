@@ -145,6 +145,8 @@ details.editor-zone > .editor-zone-fields { margin-top: .75rem; }
 .solar-legend [data-path-key="maxPath"] { --path: #c758d9; }
 .solar-legend [data-path-key="todayPath"] { --path: #58a95d; }
 .solar-legend [data-path-key="todayPath"]::before { border-top-style: solid; }
+.solar-legend b { font-weight: inherit; }
+.solar-sun-status { font-variant-numeric: tabular-nums; }
 .solar-legend small, .solar-cell-status { color: var(--muted); }
 .solar-cell-status { display: block; min-height: 1.5em; margin-top: .5rem; font-variant-numeric: tabular-nums; }
 .solar-tools, .solar-tools fieldset { display: grid; gap: .55rem; min-width: 0; }
