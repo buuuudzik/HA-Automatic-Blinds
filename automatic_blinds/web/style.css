@@ -283,3 +283,18 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 .conditions-bars meter::-moz-meter-bar { background: var(--accent); }
 .conditions-times { display: flex; justify-content: space-between; }
 .conditions-history { max-height: 28rem; overflow: auto; }
+
+.entity-picker { position: relative; }
+.entity-options {
+  position: absolute; z-index: 3; inset-block-start: 100%; inset-inline: 0;
+  min-width: min(17rem, 100%); max-height: 16rem; overflow: auto;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 9px;
+  box-shadow: 0 6px 18px var(--shadow);
+}
+.entity-option { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,auto); gap: .45rem; align-items: start; cursor: pointer; }
+.entity-option, .entity-picker-message { padding: .5rem .65rem; }
+.entity-option + .entity-option { border-top: 1px solid var(--line); }
+.entity-option:hover, .entity-option[aria-selected="true"] { background: var(--tint); }
+.entity-option strong, .entity-option small { display: block; overflow-wrap: anywhere; }
+.entity-option small, .entity-picker-message { color: var(--muted); }
+.entity-option-value { max-width: 7rem; text-align: end; overflow-wrap: anywhere; }

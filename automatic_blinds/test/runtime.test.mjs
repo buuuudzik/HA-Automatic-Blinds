@@ -151,7 +151,11 @@ test('failed service calls are logged and do not clear a later manual lock',asyn
 })
 
 test('ingress saves configuration without changing control state and pauses on import',async t => {
-  const {runtime,start} = fixture(t)
+  const {runtime,start,snapshot} = fixture(t)
+  snapshot({extra:[
+    state('sensor.porch_lux','11200',{friendly_name:'Porch light',unit_of_measurement:'lx',device_class:'illuminance'}),
+    state('button.hidden','unknown'),
+  ]})
   const server = createApp(runtime,{ingress:'127.0.0.1'})
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
@@ -163,6 +167,12 @@ test('ingress saves configuration without changing control state and pauses on i
   const marker = await fetch(base + '/sun-marker.js')
   assert.equal(marker.status,200)
   await marker.text()
+  const catalog = await (await fetch(base + '/api/entities')).json()
+  assert.deepEqual(catalog.find(entity => entity.id === 'sensor.porch_lux'),{
+    id:'sensor.porch_lux',name:'Porch light',state:'11200',unit:'lx',deviceClass:'illuminance',
+  })
+  assert.equal(catalog.some(entity => entity.id === 'button.hidden'),false)
+  assert.equal((await fetch(base + '/entity-picker.js')).status,200)
   const monitor = await fetch(base + '/api/conditions')
   assert.equal(monitor.status,200)
   assert.equal((await monitor.json()).forecastState,'missing')

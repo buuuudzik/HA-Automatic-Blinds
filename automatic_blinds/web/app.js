@@ -95,6 +95,11 @@ function zonePreviewLabel(zone) {
 }
 const editor = createConfigEditor(editorRoot,{
   t,escape,icon,zonePreview,
+  async loadEntities() {
+    const response = await fetch('./api/entities',{cache:'no-store'})
+    if (!response.ok) throw new Error('HTTP ' + response.status)
+    return response.json()
+  },
   paintPreview(button,zone,environment) {
     button.querySelector('[data-range-label]').textContent = zonePreviewLabel(zone)
     drawZonePreview(button.querySelector('canvas'),zone,environment)
@@ -696,6 +701,7 @@ async function poll() {
       await refresh()
       if (tab === 'widgets') await widgets.refresh()
       if (tab === 'conditions') await refreshConditions()
+      if (tab === 'configuration' && !mapDialog.open) await editor.refreshEntities()
     }
   } catch (error) {
     message(error.message,true)

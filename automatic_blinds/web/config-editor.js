@@ -1,3 +1,4 @@
+import {attachEntityPicker} from './entity-picker.js'
 import {EMPTY_MASK} from './solar-grid.js'
 import {presetIcon, presetIcons} from './zone-preset.js'
 import {appearances, movements, visualAppearance} from './blind-visual.js'
@@ -18,7 +19,7 @@ const blankZone = () => ({name:'', enabled:true, blinds:[]})
 const blankConfig = () => ({settings:{}, entities:{sunStatus:'sun.sun'}, zones:[blankZone()]})
 const same = (left,right) => left === right || JSON.stringify(left) === JSON.stringify(right)
 
-export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,paintPreview}) {
+export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,paintPreview,loadEntities}) {
   let saved
   let draft
   let dirty = false
@@ -29,6 +30,19 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
   let mode = 'list'
   const expanded = new WeakSet()
   let detailZones = new WeakMap()
+
+  const picker = attachEntityPicker(root,{t,escape,load:loadEntities})
+  const entityField = (path,label,value,domains,{attributes = '',classes = '',multiple = false} = {}) => {
+    const id = 'entity-' + path.replaceAll('.','-')
+    return `<div class="editor-field entity-picker">
+      <label for="${id}">${escape(t(label))}</label>
+      <input id="${id}" data-path="${path}" data-entity-domains="${domains}" data-entity-classes="${classes}"
+        ${multiple ? 'data-entity-multiple' : ''} value="${escape(value ?? '')}" ${attributes}
+        autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+        aria-expanded="false" aria-controls="${id}-options">
+      <div id="${id}-options" class="entity-options" role="listbox" aria-label="${escape(t('entitySuggestions'))}" hidden></div>
+    </div>`
+  }
 
   const field = (path, label, value, options = '') => `<label class="editor-field">${escape(t(label))}
     <input data-path="${path}" value="${escape(value ?? '')}" ${options}></label>`
@@ -47,6 +61,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
 
   function render(focus) {
     if (!draft) return
+    picker.close()
     for (const details of root.querySelectorAll('details[data-editor-zone]')) {
       const zone = detailZones.get(details)
       if (!zone) continue
@@ -100,8 +115,10 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
         </section>
         <section class="panel">${title('entities','inputs')}
           <div class="editor-grid">${Object.entries(entities).map(([key,domain]) =>
-            field('entities.' + key,key,draft.entities[key],
-              `placeholder="${domain}.example" pattern="${domain}[.][a-z0-9_]+" ${required.has(key) ? 'required' : ''}`)).join('')}</div>
+            entityField('entities.' + key,key,draft.entities[key],domain,{
+              attributes:`placeholder="${domain}.example" pattern="${domain}[.][a-z0-9_]+" ${required.has(key) ? 'required' : ''}`,
+              classes:({temperature:'temperature',humidity:'humidity',porchIlluminance:'illuminance'})[key],
+            })).join('')}</div>
         </section>
         <section class="panel">
           <div class="zone-head">${title('zones','overview')}${action('addZone','addZone','add')}</div>
@@ -143,8 +160,13 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       <fieldset class="editor-solar">
         <legend>${escape(t('roomRules'))}</legend>
         <div class="editor-grid">
-          ${field(path + '.presenceSensor','presenceSensor',zone.presenceSensor,'pattern="(?:binary_sensor|input_boolean|person|device_tracker)[.][a-z0-9_]+" placeholder="binary_sensor.presence"')}
-          ${field(path + '.indoorTemperature','indoorTemperature',zone.indoorTemperature,'pattern="sensor[.][a-z0-9_]+" placeholder="sensor.room_temperature"')}
+          ${entityField(path + '.presenceSensor','presenceSensor',zone.presenceSensor,'binary_sensor input_boolean person device_tracker',{
+            attributes:'pattern="(?:binary_sensor|input_boolean|person|device_tracker)[.][a-z0-9_]+" placeholder="binary_sensor.presence"',
+            classes:'occupancy presence motion',
+          })}
+          ${entityField(path + '.indoorTemperature','indoorTemperature',zone.indoorTemperature,'sensor',{
+            attributes:'pattern="sensor[.][a-z0-9_]+" placeholder="sensor.room_temperature"',classes:'temperature',
+          })}
           ${choices(path + '.whenPresent','whenPresent',roomActions,zone.whenPresent ?? 'auto')}
           ${choices(path + '.whenAbsent','whenAbsent',roomActions,zone.whenAbsent ?? 'auto')}
           ${field(path + '.winterOutdoorMax','winterOutdoorMax',zone.winterOutdoorMax,'type="number" min="-50" max="60" step="0.1" placeholder="10"')}
@@ -153,7 +175,9 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       </fieldset>
       <fieldset class="editor-solar">
         <legend>${escape(t('contactProtection'))}</legend>
-        ${field(path + '.contactSensors','zoneContactSensors',zone.contactSensors?.join(', '),'placeholder="binary_sensor.door, binary_sensor.window"')}
+        ${entityField(path + '.contactSensors','zoneContactSensors',zone.contactSensors?.join(', '),'binary_sensor',{
+          attributes:'placeholder="binary_sensor.door, binary_sensor.window"',multiple:true,classes:'door window opening garage_door',
+        })}
         ${check(path + '.allowCloseAfterTwoHours','allowCloseAfterTwoHours',zone.allowCloseAfterTwoHours)}
         <p class="muted">${escape(t('contactRuleHint'))}</p>
       </fieldset>
@@ -184,14 +208,18 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
         return `<div class="editor-blind">
           <div class="editor-grid">
             ${field(key + '.name','blindName',blind.name,'required')}
-            ${field(key + '.entityId','entity',blind.entityId,'required pattern="cover[.][a-z0-9_]+" placeholder="cover.example"')}
+            ${entityField(key + '.entityId','entity',blind.entityId,'cover',{
+              attributes:'required pattern="cover[.][a-z0-9_]+" placeholder="cover.example"',
+            })}
             ${field(key + '.deviceType','deviceType',blind.deviceType)}
             ${integer(key + '.travelSeconds','travelSeconds',blind.travelSeconds,1,3600,30)}
             ${choices(key + '.appearance','appearance',[['','appearance-auto'],...appearances.map(value => [value,'appearance-' + value])],blind.appearance ?? '')}
             ${choices(key + '.movement','movement',movements.map(value => [value,'movement-' + value]),blind.movement ?? 'top')}
             ${check(key + '.positionInversed','positionInversed',blind.positionInversed)}
             ${check(key + '.hasDayNightStripes','hasDayNightStripes',blind.hasDayNightStripes)}
-            ${field(key + '.contactSensors','blindContactSensors',blind.contactSensors?.join(', '),'placeholder="binary_sensor.door"')}
+            ${entityField(key + '.contactSensors','blindContactSensors',blind.contactSensors?.join(', '),'binary_sensor',{
+              attributes:'placeholder="binary_sensor.door"',multiple:true,classes:'door window opening garage_door',
+            })}
           </div>
           <div class="editor-blind-preview">
             <blind-visual data-blind-preview="${key}" aria-label="${escape(t('widgetPreview'))}" role="img"
@@ -360,6 +388,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
 
   return {
     get dirty() {return dirty},
+    refreshEntities:picker.refresh,
     reset,
     applyPreparedPhoto(zoneId,windowIndex,image) {
       if (!draft || locked) return false

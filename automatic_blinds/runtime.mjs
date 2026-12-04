@@ -8,6 +8,7 @@ import {coverMovement, isCommandMovement} from './cover-movement.mjs'
 import {exportConfig, validateConfig} from './configuration.mjs'
 import {bedroomDistance,DEFAULT_TRAVEL_SECONDS,sceneGroups,shadeDelayMinutes} from './scene-movement.mjs'
 
+const PICKER_ENTITY_DOMAINS = new Set(['sensor','binary_sensor','cover','sun','weather','input_boolean','input_datetime','person','device_tracker'])
 const RECORD_LIMIT = 1000
 const RECORD_AGE = 30 * 24 * 60 * 60 * 1000
 const RECORD_TYPES = ['runs','history','logs']
@@ -629,6 +630,18 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         sceneId, latest:data.summary?.at, result:data.summary?.result,
         blockedTransition:data.summary?.blockedTransition, zones,
       }
+    },
+    entityCatalog() {
+      if (!connected) return []
+      return Array.from(states,([id,entity]) => {
+        if (!PICKER_ENTITY_DOMAINS.has(id.split('.')[0])) return
+        const {friendly_name,unit_of_measurement,device_class,current_position} = entity.attributes ?? {}
+        return {id,name:typeof friendly_name === 'string' && friendly_name.trim() ? friendly_name : id,
+          state:typeof entity.state === 'string' ? entity.state : undefined,
+          unit:typeof unit_of_measurement === 'string' ? unit_of_measurement : undefined,
+          deviceClass:typeof device_class === 'string' ? device_class : undefined,
+          position:id.startsWith('cover.') && Number.isFinite(current_position) ? current_position : undefined}
+      }).filter(Boolean)
     },
     conditions() { return conditions.snapshot() },
     configuration() { return {config:data.config, configRevision} },

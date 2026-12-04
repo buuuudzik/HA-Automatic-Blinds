@@ -564,6 +564,18 @@ for (const [key,en,pl,de] of photoLabels) {
   Object.assign(translations.de,{[key]:de})
 }
 
+const entityPickerLabels = [
+  ['entitySuggestions','Entity suggestions','Podpowiedzi encji','Entitätsvorschläge'],
+  ['entitySuggestionsLoading','Loading entities…','Pobieranie encji…','Entitäten werden geladen…'],
+  ['entitySuggestionsEmpty','No matching entities','Brak pasujących encji','Keine passenden Entitäten'],
+  ['entitySuggestionsFailed','Entity list unavailable','Lista encji niedostępna','Entitätsliste nicht verfügbar'],
+]
+for (const [key,en,pl,de] of entityPickerLabels) {
+  Object.assign(translations.en,{[key]:en})
+  Object.assign(translations.pl,{[key]:pl})
+  Object.assign(translations.de,{[key]:de})
+}
+
 const conditionsLabels = [
   ['conditions','Conditions','Warunki','Bedingungen'],
   ['conditionsLoading','Reading current conditions…','Odczytuję aktualne warunki…','Aktuelle Bedingungen werden geladen…'],
