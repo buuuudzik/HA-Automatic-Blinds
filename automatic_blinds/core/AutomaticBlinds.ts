@@ -75,6 +75,16 @@ export const SUMMARY_KEY = "summary";
 
 const commandKey = (entityId: string) => `blindCommandAt:${entityId}`;
 
+type ControlFeature = "enabled" | Scene | "shade";
+type ControlScope = Partial<Record<ControlFeature, boolean>> & {
+  pause?: { until: number; reason: string };
+};
+type ControlLocks = {
+  global?: ControlScope;
+  zones?: ControlScope[];
+};
+type Gate = { result: string; reason: string };
+
 export class AutomaticBlinds {
   private inputs: ReturnType<typeof createInputs>;
 
@@ -85,6 +95,7 @@ export class AutomaticBlinds {
     states: ReadonlyMap<string, EntityState> = new Map(),
     private clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
     private writeLog: (...args: string[]) => void = () => {},
+    private locks: ControlLocks = {},
   ) {
     this.inputs = createInputs(states);
   }
@@ -105,6 +116,21 @@ export class AutomaticBlinds {
     const { enabledStatus } = this.config.entities;
     if (!enabledStatus) return true;
     return isStateOn(this.inputs.getEntityStateValue(enabledStatus));
+  }
+
+  private lockGate(scope: ControlScope | undefined, label: "Global" | "Zone", feature: ControlFeature): Gate | undefined {
+    if (!scope) return;
+    if (scope.enabled === false) return { result: "automation lock", reason: `${label} automation disabled` };
+    if (scope.pause && scope.pause.until > this.now()) {
+      return {
+        result: "timed lock",
+        reason: `${label} paused for ${scope.pause.reason} until ${this.time(scope.pause.until)}`,
+      };
+    }
+    if (scope[feature] === false) {
+      const action = feature === "shade" ? "solar shading" : `${feature} scene`;
+      return { result: "feature lock", reason: `${label} ${action} disabled` };
+    }
   }
 
   /** Aktualna scena zapisana w encji dayNightScene (on = dzień) */
@@ -269,18 +295,16 @@ export class AutomaticBlinds {
 
   /** Zmiana sceny: wszystkie rolety są ustawiane wprost (dzień = otwarte, noc = zamknięte) */
   private applyScene(scene: Scene): Command[] {
-    if (!this.isEnabled()) {
-      const previous = this.saveSummary("scene-change", "disabled", 0);
-      this.logSummary(this.store.get(SUMMARY_KEY), previous);
-      return [];
-    }
+    const globalGate = !this.isEnabled()
+      ? {result:"disabled",reason:"Home Assistant automation switch disabled"}
+      : this.lockGate(this.locks.global,"Global",scene);
 
     const closedness = scene === "day" ? 0 : 100;
     const commands: Command[] = [];
     const zones: ZoneSummary[] = [];
     const now = this.now();
 
-    this.config.zones.forEach((zone) => {
+    this.config.zones.forEach((zone,index) => {
       const zoneSummary: ZoneSummary = {
         name: zone.name,
         enabled: zone.enabled !== false,
@@ -289,6 +313,16 @@ export class AutomaticBlinds {
       zones.push(zoneSummary);
       if (zone.enabled === false) {
         zoneSummary.reason = "zone disabled (enabled: false)";
+        return;
+      }
+
+      const gate = globalGate ?? this.lockGate(this.locks.zones?.[index],"Zone",scene);
+      if (gate) {
+        zoneSummary.reason = gate.reason;
+        zoneSummary.blinds = zone.blinds.map(blind => ({
+          name:blind.name, entityId:blind.entityId, status:"waiting",
+          position:this.getPosition(blind), target:closedness, reason:gate.reason,
+        }));
         return;
       }
 
@@ -329,7 +363,7 @@ export class AutomaticBlinds {
 
     const previous = this.saveSummary(
       "scene-change",
-      `scene -> ${scene}`,
+      globalGate?.reason ?? `scene -> ${scene}`,
       commands.length,
       zones,
     );
@@ -346,11 +380,13 @@ export class AutomaticBlinds {
   }
 
   /** Powód, dla którego korekta słońcem nie może teraz zmieniać rolet (undefined = może) */
-  private getSunGate(): { result: string; reason: string } | undefined {
+  private getSunGate(): Gate | undefined {
     const { entities } = this.config;
     if (!this.isEnabled()) {
       return { result: "disabled", reason: "automation disabled" };
     }
+    const lock = this.lockGate(this.locks.global,"Global","shade");
+    if (lock) return lock;
     if (!this.isSunCorrectionTime()) {
       return {
         result: "waiting for quarter hour",
@@ -385,9 +421,10 @@ export class AutomaticBlinds {
   }
 
   private evaluate(trigger: "init" | "schedule"): Command[] {
-    const switchCommand = this.isEnabled()
-      ? this.getSceneSwitchCommand()
-      : undefined;
+    const candidate = this.isEnabled() ? this.getSceneSwitchCommand() : undefined;
+    const target = candidate?.payload.command === "on" ? "day" : "night";
+    const transitionLock = candidate && this.lockGate(this.locks.global,"Global",target);
+    const switchCommand = transitionLock ? undefined : candidate;
     const sceneGate = switchCommand
       ? {
           result: `switching scene -> ${switchCommand.payload.command}`,
@@ -400,7 +437,7 @@ export class AutomaticBlinds {
     const commands: Command[] = [];
     const zones: ZoneSummary[] = [];
 
-    this.config.zones.forEach((zone) => {
+    this.config.zones.forEach((zone,index) => {
       const zoneSummary: ZoneSummary = {
         name: zone.name,
         enabled: zone.enabled !== false,
@@ -412,14 +449,15 @@ export class AutomaticBlinds {
         return;
       }
 
+      const zoneGate = this.lockGate(this.locks.zones?.[index],"Zone","shade") ?? gate;
       const decision = this.shadeDecision(zone);
       zoneSummary.shade = decision.shade;
       zoneSummary.sunInWindow = decision.reason;
-      if (gate) zoneSummary.reason = gate.reason;
+      if (zoneGate) zoneSummary.reason = zoneGate.reason;
 
       zone.blinds.forEach((blind) => {
         const result = this.sunCommand(blind, decision, now);
-        if (!gate) {
+        if (!zoneGate) {
           zoneSummary.blinds.push(result.summary);
           if (result.command) {
             this.store.set(commandKey(blind.entityId), now);
@@ -436,7 +474,7 @@ export class AutomaticBlinds {
         ) {
           zoneSummary.blinds.push({
             ...summary,
-            reason: `${summary.reason} [${gate.reason}]`,
+            reason: `${summary.reason} [${zoneGate.reason}]`,
           });
           return;
         }
@@ -447,7 +485,7 @@ export class AutomaticBlinds {
         zoneSummary.blinds.push({
           ...summary,
           status: "waiting",
-          reason: `${gate.reason}; ${wouldDo} (${decision.reason})`,
+          reason: `${zoneGate.reason}; ${wouldDo} (${decision.reason})`,
         });
       });
     });
@@ -460,6 +498,7 @@ export class AutomaticBlinds {
       finalCommands.length,
       zones,
     );
+    if (transitionLock) this.store.get(SUMMARY_KEY).blockedTransition = transitionLock.reason;
     this.logSummary(this.store.get(SUMMARY_KEY), previous);
     if (!gate) {
       this.config.zones.forEach((zone, i) => {

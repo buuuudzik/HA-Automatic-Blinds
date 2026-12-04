@@ -216,6 +216,9 @@ export function resolveLanguage(preference, homeAssistantLanguage) {
 
 const mapLabels = [
   ['zoneMap','Solar map','Mapa słońca','Sonnenkarte'],
+  ['mapConfiguredRange','Configured angle range','Ustawiony zakres kątów','Konfigurierter Winkelbereich'],
+  ['mapInactiveRange','Angle range inactive · grid controls shading','Zakres kątów nieaktywny · steruje siatka','Winkelbereich inaktiv · Raster steuert die Beschattung'],
+  ['mapNoRange','No solar range configured','Brak ustawionego zakresu słońca','Kein Sonnenbereich konfiguriert'],
   ['mapWindow','Window','Okno','Fenster'],
   ['combinedMap','Combined zone grid','Połączona siatka strefy','Kombiniertes Zonenraster'],
   ['mapUseForControl','Use map for solar control','Użyj mapy do sterowania słońcem','Karte für die Sonnensteuerung verwenden'],
@@ -264,6 +267,33 @@ const mapLabels = [
   ['west','West','Zachód','Westen'],
 ]
 for (const [key,en,pl,de] of mapLabels) {
+  Object.assign(translations.en,{[key]:en})
+  Object.assign(translations.pl,{[key]:pl})
+  Object.assign(translations.de,{[key]:de})
+}
+
+const lockLabels = [
+  ['globalLocks','Global locks','Blokady globalne','Globale Sperren'],
+  ['zoneLocks','Zone locks','Blokady strefy','Zonensperren'],
+  ['lockAutomation','Automation','Automatyka','Automatisierung'],
+  ['lockDay','Day scene','Scena dzień','Tagszene'],
+  ['lockNight','Night scene','Scena noc','Nachtszene'],
+  ['lockShade','Shading','Zacienianie','Beschattung'],
+  ['temporaryPause','Temporary pause','Pauza czasowa','Zeitweise Pause'],
+  ['pause-service','Service','Serwis','Service'],
+  ['pause-cleaning','Cleaning','Sprzątanie','Reinigung'],
+  ['pause-other','Other','Inny powód','Anderer Grund'],
+  ['pause4Hours','4 h','4 h','4 Std.'],
+  ['pause8Hours','8 h','8 h','8 Std.'],
+  ['pause1Day','1 d','1 dzień','1 Tag'],
+  ['resumeLock','End pause','Zakończ pauzę','Pause beenden'],
+  ['pauseElapsed','Elapsed pause time','Upływ czasu pauzy','Verstrichene Pausenzeit'],
+  ['locksSaved','Locks updated.','Zapisano blokady.','Sperren aktualisiert.'],
+  ['globalAutomationOff','Global automation disabled','Automatyka globalnie wyłączona','Globale Automatisierung deaktiviert'],
+  ['globalTimedPause','Global timed pause','Globalna pauza czasowa','Globale zeitweise Pause'],
+  ['inheritedLocks','Global restrictions','Blokady globalne','Globale Einschränkungen'],
+]
+for (const [key,en,pl,de] of lockLabels) {
   Object.assign(translations.en,{[key]:en})
   Object.assign(translations.pl,{[key]:pl})
   Object.assign(translations.de,{[key]:de})

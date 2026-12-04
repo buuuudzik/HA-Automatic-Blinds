@@ -13,12 +13,14 @@ const blankZone = () => ({name:'', enabled:true, blinds:[blankBlind()]})
 const blankConfig = () => ({settings:{}, entities:{sunStatus:'sun.sun'}, zones:[blankZone()]})
 const same = (left,right) => left === right || JSON.stringify(left) === JSON.stringify(right)
 
-export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
+export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,paintPreview}) {
   let saved
   let draft
   let dirty = false
   let locked = false
   let locale
+  let environment
+  let environmentKey
 
   const field = (path, label, value, options = '') => `<label class="editor-field">${escape(t(label))}
     <input data-path="${path}" value="${escape(value ?? '')}" ${options}></label>`
@@ -62,6 +64,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
       </fieldset>
     </form>`
     updateButtons()
+    repaintPreviews()
     if (focus) root.querySelector(focus)?.focus()
   }
 
@@ -69,8 +72,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
     const path = 'zones.' + index
     return `<section class="editor-zone">
       <div class="zone-head"><h3>${icon('overview')}${escape(t('zone'))} ${index + 1}</h3>
-        <div class="actions">${action('map','zoneMap','compass',path)}
-        ${draft.zones.length > 1 ? action('remove','removeZone','trash',path) : ''}</div></div>
+        ${draft.zones.length > 1 ? action('remove','removeZone','trash',path) : ''}</div>
       <div class="editor-grid">
         ${field(path + '.name','zoneName',zone.name,'required')}
         ${check(path + '.enabled','enabled',zone.enabled !== false)}
@@ -84,6 +86,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
       </div>
       ${zone.solarMap?.windows.length ? `<p class="muted">${escape(t(zone.solarMap.enabled ? 'mapUsed' : 'mapPreviewOnly'))} · ${zone.solarMap.windows.length} ${escape(t('mapWindowsCount'))}</p>` : ''}
       <div class="editor-solar">
+        ${zonePreview(zone,`data-edit="map" data-item="${path}"`)}
         ${check(path + '.sunConfig','solarSettings',Boolean(zone.sunConfig))}
         ${zone.sunConfig ? `<div class="editor-grid">${Object.keys(solarDefaults).map(key =>
           number(path + '.sunConfig.' + key,key,zone.sunConfig[key],true)).join('')}</div>` : ''}
@@ -104,6 +107,15 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
         </div>`
       }).join('')}</div>
     </section>`
+  }
+
+  function repaintPreviews(index) {
+    if (!environment) return
+    const buttons = index === undefined ? root.querySelectorAll('[data-edit="map"]') :
+      root.querySelectorAll(`[data-edit="map"][data-item="zones.${index}"]`)
+    for (const button of buttons) {
+      paintPreview(button,draft.zones[Number(button.dataset.item.split('.')[1])],environment)
+    }
   }
 
   function locate(path) {
@@ -136,6 +148,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
     else parent[key] = value
     dirty = true
     updateButtons()
+    if (path.includes('.sunConfig.')) repaintPreviews(path.split('.')[1])
   })
 
   root.addEventListener('click',event => {
@@ -158,7 +171,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
     } else if (edit === 'map') {
       const [zones,index] = locate(item)
       const zone = zones[index]
-      openMap(zone.name || t('zone'),zone.solarMap,map => {
+      openMap(zone.name || t('zone'),zone,map => {
         zone.solarMap = map
         dirty = true
         render(`[data-edit="map"][data-item="${item}"]`)
@@ -197,7 +210,11 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
   return {
     get dirty() {return dirty},
     reset,
-    update(config,language,busy) {
+    update(config,language,busy,nextEnvironment) {
+      environment = nextEnvironment
+      const nextKey = JSON.stringify(nextEnvironment)
+      const environmentChanged = environmentKey !== nextKey
+      environmentKey = nextKey
       const changed = !same(saved,config)
       if (!draft || (changed && !dirty)) {
         draft = structuredClone(config ?? blankConfig())
@@ -209,6 +226,8 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap}) {
         locked = busy
         locale = language
         render()
+      } else if (environmentChanged) {
+        repaintPreviews()
       }
     },
   }

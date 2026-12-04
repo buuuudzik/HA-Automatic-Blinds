@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {AutomaticBlinds, createMemoryStore} from '../core.mjs'
 import {validateConfig} from '../configuration.mjs'
-import {CELLS, EMPTY_MASK, combineWindows, solarCell} from '../web/solar-grid.js'
+import {CELLS, EMPTY_MASK, combineWindows, continuousSolarRange, solarCell} from '../web/solar-grid.js'
 import {calculateSunPaths} from '../web/sun-paths.js'
 
 const base = JSON.parse(readFileSync(new URL('../../examples/basic.json',import.meta.url)))
@@ -58,4 +58,15 @@ test('annual paths bracket today and today follows the Home Assistant date',() =
   assert.match(max.date,/^2026-06-/)
   const peak = path => Math.max(...path.points.map(point => point.elevation))
   assert.ok(peak(min) < peak(today) && peak(today) < peak(max))
+})
+
+test('continuous range keeps the clockwise span across north without rounding to cells',() => {
+  const range = {
+    azimuthDirection:355.5,azimuthMinOffset:-14.75,azimuthMaxOffset:27.5,elevationMin:8.2,elevationMax:41.7,
+  }
+  assert.deepEqual(continuousSolarRange(range),{start:340.75,span:42.25,lower:8.2,upper:41.7})
+  assert.deepEqual(continuousSolarRange({
+    ...range,azimuthMinOffset:-200,azimuthMaxOffset:200,elevationMin:-10,elevationMax:110,
+  }),{start:175.5,span:360,lower:0,upper:90})
+  assert.equal(continuousSolarRange({...range,azimuthMinOffset:50}),null)
 })

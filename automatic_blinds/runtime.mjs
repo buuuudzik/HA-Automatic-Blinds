@@ -7,9 +7,23 @@ import {exportConfig, validateConfig} from './configuration.mjs'
 const LIMITS = {runs: 1440, history: 1000, logs: 1000}
 const sceneState = state => state === 'on' || state === 'off'
 
+const lockFeatures = new Set(['enabled','day','night','shade'])
+const pauseReasons = new Set(['service','cleaning','other'])
+const pauseHours = new Set([0,4,8,24])
+
+function readLockChange(value) {
+  if (!value || typeof value !== 'object' ||
+      (value.zoneId !== null && typeof value.zoneId !== 'string')) {
+    throw new Error('Expected a global or zone lock scope.')
+  }
+  if (lockFeatures.has(value.feature) && typeof value.enabled === 'boolean') return value
+  if (pauseHours.has(value.hours) && (value.hours === 0 || pauseReasons.has(value.reason))) return value
+  throw new Error('Invalid automation lock or temporary pause.')
+}
+
 export function createRuntime({ha, file, now = Date.now, consoleLog = console.log}) {
   mkdirSync(dirname(file), {recursive:true})
-  const data = {config:null, armed:false, commands:{}, summary:null, runs:[], history:[], logs:[]}
+  const data = {config:null, armed:false, commands:{}, summary:null, runs:[], history:[], logs:[], locks:{global:{},zones:[]}}
   try {
     Object.assign(data, JSON.parse(readFileSync(file, 'utf8')))
   } catch (error) {
@@ -67,6 +81,10 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     return next
   }
 
+  function zoneLock(zone) {
+    return data.locks.zones.find(entry => entry.id === String(zone.id))?.scope
+  }
+
   async function run(trigger, scene) {
     if (!connected || !config) return
     const timestamp = now()
@@ -75,7 +93,11 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     const values = new Map(Object.entries(data.commands))
     values.set(SUMMARY_KEY, data.summary)
     const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
-    const engine = new AutomaticBlinds(config, () => timestamp, store, states, clock, (source,message) => log('debug',source,message))
+    const locks = {global:data.locks.global,zones:config.zones.map(zoneLock)}
+    const engine = new AutomaticBlinds(
+      config, () => timestamp, store, states, clock,
+      (source,message) => log('debug',source,message), locks,
+    )
     const commands = scene ? engine.onSceneChange(scene) : engine.onScheduleEvent()
     const summary = {...store.get(SUMMARY_KEY), armed:data.armed}
     data.summary = summary
@@ -179,6 +201,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       })) ?? []
       return {
         connected, connectionError, storageError, timeZone, armed:data.armed,
+        locks:data.locks, clockAt:now(),
         ...(includeConfig ? {config:data.config} : {}), configRevision, location, inputs, positions, summary:data.summary,
         runs:data.runs.slice(0,200), history:data.history, logs:data.logs,
         nextEvaluation:new Date((Math.floor(now() / 60000) + 1) * 60000).toISOString(),
@@ -190,6 +213,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         config = next
         data.config = exportConfig(next)
         configRevision = revision(data.config)
+        const zoneIds = new Set(next.zones.map(zone => String(zone.id)))
+        data.locks.zones = data.locks.zones.filter(entry => zoneIds.has(entry.id))
         data.armed = false
         data.commands = {}
         data.summary = null
@@ -203,6 +228,38 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         if (value && !config) throw new Error('Import a configuration first.')
         data.armed = value
         log('info','app',value ? 'Control enabled' : 'Control paused')
+        save()
+      })
+    },
+    changeLock(value) {
+      const change = readLockChange(value)
+      return enqueue(() => {
+        let scope = data.locks.global
+        let label = 'Global'
+        if (change.zoneId !== null) {
+          const zone = config?.zones.find(zone => String(zone.id) === change.zoneId)
+          if (!zone) throw new Error('Unknown zone.')
+          scope = zoneLock(zone)
+          if (!scope) {
+            scope = {}
+            data.locks.zones.push({id:change.zoneId,scope})
+          }
+          label = 'Zone ' + zone.name
+        }
+        let message
+        if (lockFeatures.has(change.feature) && typeof change.enabled === 'boolean') {
+          scope[change.feature] = change.enabled
+          message = change.feature + (change.enabled ? ' enabled' : ' disabled')
+        } else if (change.hours === 0) {
+          delete scope.pause
+          message = 'timed pause ended'
+        } else {
+          const startedAt = now()
+          const until = startedAt + change.hours * 3_600_000
+          scope.pause = {reason:change.reason,startedAt,until}
+          message = 'paused for ' + change.reason + ' until ' + new Date(until).toISOString()
+        }
+        log('info','locks',label + ' · ' + message)
         save()
       })
     },

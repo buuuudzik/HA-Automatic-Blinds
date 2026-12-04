@@ -1,4 +1,4 @@
-import {createSolarMap} from './solar-map.js'
+import {createSolarMap, drawZonePreview, solarRangeLabel} from './solar-map.js'
 import {MAX_CONFIG_BYTES} from './solar-grid.js'
 import {createConfigEditor} from './config-editor.js'
 import {resolveLanguage, translations} from './translations.js'
@@ -50,14 +50,32 @@ const empty = key => `<p class="muted">${escape(t(key))}</p>`
 const editorRoot = document.querySelector('#config-editor')
 const mapDialog = document.querySelector('#solar-map')
 const mapEditor = createSolarMap(mapDialog,{t,escape,icon})
-const mapEnvironment = () => ({
-  location:data.location, timeZone:data.timeZone,
-  sun:data.inputs[data.config?.entities.sunStatus]?.attributes,
-})
+const mapEnvironment = () => {
+  const {azimuth,elevation} = data.inputs[data.config?.entities.sunStatus]?.attributes ?? {}
+  return {location:data.location,timeZone:data.timeZone,sun:{azimuth,elevation}}
+}
+function zonePreview(zone,attributes) {
+  return `<button class="zone-preview" type="button" ${attributes}>
+    <canvas class="solar-minimap" width="216" height="216" aria-hidden="true"></canvas>
+    <span class="zone-preview-text">
+      <strong>${icon('compass')}${escape(t('zoneMap'))}</strong>
+      <span class="muted" data-range-label>${escape(zonePreviewLabel(zone))}</span>
+    </span>
+  </button>`
+}
+function zonePreviewLabel(zone) {
+  const range = solarRangeLabel(zone.sunConfig)
+  return zone.solarMap?.enabled ? t('combinedMap') :
+    range || t(zone.solarMap?.windows.length ? 'mapPreviewOnly' : 'mapNoRange')
+}
 const editor = createConfigEditor(editorRoot,{
-  t,escape,icon,
-  openMap(name,map,onApply) {
-    mapEditor.open({name,map,onApply,environment:mapEnvironment()})
+  t,escape,icon,zonePreview,
+  paintPreview(button,zone,environment) {
+    button.querySelector('[data-range-label]').textContent = zonePreviewLabel(zone)
+    drawZonePreview(button.querySelector('canvas'),zone,environment)
+  },
+  openMap(name,zone,onApply) {
+    mapEditor.open({name,map:zone.solarMap,range:zone.sunConfig,onApply,environment:mapEnvironment()})
   },
   async save(config) {
     const saved = await mutate('config',config,'configurationSaved')
@@ -68,6 +86,87 @@ const editor = createConfigEditor(editorRoot,{
     return saved
   },
 })
+
+const lockFeatures = [
+  ['enabled','lockAutomation','control'], ['day','lockDay','sun'],
+  ['night','lockNight','moon'], ['shade','lockShade','blinds'],
+]
+const lockReasons = ['service','cleaning','other']
+const pauseReasons = new Map()
+let clockOffset = 0
+
+function lockScope(index) {
+  if (index === null) return data.locks?.global ?? {}
+  return data.locks?.zones.find(entry => entry.id === String(data.config.zones[index]?.id))?.scope ?? {}
+}
+
+function pauseActive(pause) {
+  return pause?.until > Date.now() + clockOffset
+}
+
+function lockPanel(index = null) {
+  const scope = lockScope(index)
+  const global = lockScope(null)
+  const key = index === null ? 'global' : 'zone:' + String(data.config.zones[index].id)
+  const reason = pauseReasons.get(key) ?? scope.pause?.reason ?? 'service'
+  const globalFeatures = lockFeatures.slice(1).filter(([feature]) => global[feature] === false)
+    .map(([,label]) => t(label)).join(' · ')
+  const globalOff = global.enabled === false
+  const inheritedUntil = index !== null && !globalOff && pauseActive(global.pause) ? global.pause.until : undefined
+  const inherited = index === null ? '' : globalOff ? t('globalAutomationOff') :
+    inheritedUntil ? t('globalTimedPause') : globalFeatures
+  const pause = scope.pause
+  return `<section class="lock-panel" aria-label="${escape(t(index === null ? 'globalLocks' : 'zoneLocks'))}" data-lock-scope="${index ?? 'global'}">
+    <strong class="lock-title">${escape(t(index === null ? 'globalLocks' : 'zoneLocks'))}</strong>
+    <div class="lock-toggles">${lockFeatures.map(([feature,label,symbol]) => {
+      const enabled = scope[feature] !== false
+      return `<button type="button" class="lock-toggle" aria-pressed="${enabled}" data-lock-feature="${feature}"
+        ${busy ? 'disabled' : ''}>${icon(symbol)}${escape(t(label))}</button>`
+    }).join('')}</div>
+    ${inherited ? `<p class="muted lock-inherited" ${inheritedUntil ? `data-inherited-until="${inheritedUntil}"` : ''}>
+      ${escape(t('inheritedLocks'))} · <span data-inherited-active>${escape(inherited)}</span>
+      <span data-inherited-after hidden>${escape(globalFeatures)}</span></p>` : ''}
+    <div class="lock-timer">
+      <label>${escape(t('temporaryPause'))}
+        <select data-lock-reason ${busy ? 'disabled' : ''}>${lockReasons.map(value =>
+          `<option value="${value}" ${value === reason ? 'selected' : ''}>${escape(t('pause-' + value))}</option>`).join('')}</select>
+      </label>
+      <div class="lock-durations">
+        ${[[4,'pause4Hours'],[8,'pause8Hours'],[24,'pause1Day']].map(([hours,label]) =>
+          `<button type="button" data-lock-hours="${hours}" ${busy ? 'disabled' : ''}>${escape(t(label))}</button>`).join('')}
+      </div>
+    </div>
+    ${pause ? `<div class="lock-countdown" data-until="${pause.until}" data-start="${pause.startedAt}" ${pauseActive(pause) ? '' : 'hidden'}>
+      <div class="zone-head"><span>${icon('clock')}${escape(t('pause-' + pause.reason))} ·
+        <time datetime="${escape(new Date(pause.until).toISOString())}">${escape(date(new Date(pause.until)))}</time></span>
+        <strong class="lock-remaining"></strong>
+        <button type="button" data-lock-hours="0" ${busy ? 'disabled' : ''}>${icon('play')}${escape(t('resumeLock'))}</button>
+      </div>
+      <progress max="${pause.until - pause.startedAt}" aria-label="${escape(t('pauseElapsed'))}"></progress>
+    </div>` : ''}
+  </section>`
+}
+
+function tickLocks() {
+  const now = Date.now() + clockOffset
+  for (const label of view.querySelectorAll('[data-inherited-until]')) {
+    if (now < Number(label.dataset.inheritedUntil)) continue
+    const after = label.querySelector('[data-inherited-after]')
+    label.hidden = !after.textContent
+    label.querySelector('[data-inherited-active]').hidden = true
+    after.hidden = false
+  }
+  for (const container of view.querySelectorAll('.lock-countdown')) {
+    const until = Number(container.dataset.until)
+    const start = Number(container.dataset.start)
+    container.hidden = now >= until
+    const total = Math.max(0,Math.ceil((until - now) / 1000))
+    container.querySelector('.lock-remaining').textContent = [
+      Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60,
+    ].map(value => String(value).padStart(2,'0')).join(':')
+    container.querySelector('progress').value = Math.max(0,now - start)
+  }
+}
 
 function table(columns, rows, emptyKey) {
   if (!rows.length) return empty(emptyKey)
@@ -112,22 +211,24 @@ function overview() {
         ${last ? `<p class="muted">${escape(last.reason)}</p>` : ''}</article>`
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
-      <div class="zone-tools">${zone.solarMap?.windows.length ? button('view-map','zoneMap','compass',`data-zone="${index}"`) : ''}
-      ${zone.enabled === false ? pill('disabled') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div></div>
+      ${zone.enabled === false ? pill('disabled') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
+      ${zonePreview(zone,`data-action="view-map" data-zone="${index}"`)}
       ${decision?.reason ? `<p class="muted">${escape(decision.reason)}</p>` : ''}
       ${decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
-      <div class="blinds">${rows}</div></section>`
+      ${lockPanel(index)}<div class="blinds">${rows}</div></section>`
   }).join('')
   return `<section class="panel control"><div><div class="control-title">${heading('control')}${pill(data.armed ? 'active' : 'paused',data.armed ? 'teal' : 'amber')}</div>
     <p class="muted">${escape(t('next'))} · ${escape(date(data.nextEvaluation))}</p></div>
     ${button('arm',data.armed ? 'pause' : 'enable',data.armed ? 'pause' : 'play')}</section>
+    <div class="panel global-controls">${lockPanel()}</div>
     ${!['on','off'].includes(scene) ? `<p class="notice">${escape(t('sceneUnavailable'))}</p>` : ''}
     <div class="metrics">${card('scene',t(scene === 'on' ? 'day' : scene === 'off' ? 'night' : 'missing'),scene === 'off' ? 'moon' : 'sun')}
     ${card('sun',solar ? `↔ ${solar.azimuth ?? '—'}°  ↕ ${solar.elevation ?? '—'}°` : '—')}
     ${card('temperature',Number.isFinite(Number(temperature)) ? temperature + ' °C' : temperature ?? '—')}
     ${card('weather',weather ?? '—')}</div>
     <section class="panel">${heading('latest','overview')}${summary ? `<div class="decision"><strong>${escape(t(summary.result))}</strong>
-    <span>${escape(date(summary.at))} · ${escape(t(summary.trigger))} · ${escape(t(summary.armed ? 'active' : 'preview'))}</span></div>` : empty('noRuns')}</section>
+    <span>${escape(date(summary.at))} · ${escape(t(summary.trigger))} · ${escape(t(summary.armed ? 'active' : 'preview'))}</span></div>
+    ${summary.blockedTransition ? `<p class="muted">${escape(summary.blockedTransition)}</p>` : ''}` : empty('noRuns')}</section>
     <div class="zones">${zones}</div>
     <details class="panel" id="checks"><summary>${icon('clock')}${escape(t('runs'))}</summary>
     ${table(['at','trigger','scene','result'], data.runs.map(run => [
@@ -175,7 +276,7 @@ function render() {
   document.querySelector('#tabs').setAttribute('aria-label',t('views'))
   if (!data) return
   editorRoot.hidden = tab !== 'configuration'
-  if (!editorRoot.hidden) editor.update(data.config,language,busy || readingFile)
+  if (!editorRoot.hidden) editor.update(data.config,language,busy || readingFile,mapEnvironment())
   const dropZone = view.querySelector('#backup-drop')
   const focused = view.contains(document.activeElement) ? document.activeElement : null
   const checksOpen = view.querySelector('#checks')?.open
@@ -188,7 +289,27 @@ function render() {
     replacement.replaceWith(dropZone)
   }
   if (checksOpen && view.querySelector('#checks')) view.querySelector('#checks').open = true
-  if (focused?.dataset.action) view.querySelector(`[data-action="${focused.dataset.action}"]`)?.focus({preventScroll:true})
+  if (focused?.dataset.action) {
+    const locator = `[data-action="${focused.dataset.action}"]` +
+      (focused.dataset.zone === undefined ? '' : `[data-zone="${focused.dataset.zone}"]`)
+    view.querySelector(locator)?.focus({preventScroll:true})
+  }
+  if (tab === 'overview' && data.config) {
+    const environment = mapEnvironment()
+    for (const preview of view.querySelectorAll('.zone-preview')) {
+      drawZonePreview(preview.querySelector('canvas'),data.config.zones[Number(preview.dataset.zone)],environment)
+    }
+  }
+  const focusedScope = focused?.closest('[data-lock-scope]')?.dataset.lockScope
+  if (focusedScope !== undefined) {
+    const scope = view.querySelector(`[data-lock-scope="${focusedScope}"]`)
+    const feature = focused.dataset.lockFeature
+    const hours = focused.dataset.lockHours
+    const selector = feature ? `[data-lock-feature="${feature}"]` :
+      hours !== undefined ? `[data-lock-hours="${hours}"]` : '[data-lock-reason]'
+    scope?.querySelector(selector)?.focus({preventScroll:true})
+  }
+  tickLocks()
   if (focused?.id === 'filter') view.querySelector('#filter')?.focus({preventScroll:true})
   view.querySelectorAll('.table-wrap').forEach((table,index) => {
     if (scroll[index]) [table.scrollLeft,table.scrollTop] = scroll[index]
@@ -205,7 +326,7 @@ async function refresh() {
   const id = ++requestId
   const response = await fetch('./api/status?config=0',{cache:'no-store'})
   if (!response.ok) throw new Error('HTTP ' + response.status)
-  const next = await response.json()
+  const {clockAt,...next} = await response.json()
   if (id !== requestId) return
   if (next.configRevision && data?.configRevision !== next.configRevision) {
     const response = await fetch('./api/config',{cache:'no-store'})
@@ -218,6 +339,9 @@ async function refresh() {
   }
   const file = view.querySelector('#config-file')
   if (file?.files?.length) return
+  clockOffset = clockAt - Date.now()
+  const statusKey = ({config,...status}) => JSON.stringify(status)
+  if (data && statusKey(data) === statusKey(next)) return
   data = next
   if (mapDialog.open) mapEditor.update(mapEnvironment())
   else render()
@@ -265,12 +389,24 @@ languageSelect.addEventListener('change',() => {
   render()
 })
 view.addEventListener('click',event => {
+  const lock = event.target.closest('button[data-lock-feature],button[data-lock-hours]')
+  if (lock) {
+    const controls = lock.closest('[data-lock-scope]')
+    const scope = controls.dataset.lockScope
+    const index = scope === 'global' ? null : Number(scope)
+    const zoneId = index === null ? null : String(data.config.zones[index].id)
+    const feature = lock.dataset.lockFeature
+    const change = feature ? {feature,enabled:lockScope(index)[feature] === false} :
+      {hours:Number(lock.dataset.lockHours),reason:controls.querySelector('[data-lock-reason]').value}
+    void mutate('locks',{zoneId,...change},'locksSaved')
+    return
+  }
   const action = event.target.closest('button')?.dataset.action
   if (action === 'arm' && (data.armed || confirm(t('enableConfirm')))) {
     void mutate('control',{armed:!data.armed},'saved')
   } else if (action === 'view-map') {
     const zone = data.config.zones[Number(event.target.closest('button').dataset.zone)]
-    mapEditor.open({name:zone.name,map:zone.solarMap,environment:mapEnvironment()})
+    mapEditor.open({name:zone.name,map:zone.solarMap,range:zone.sunConfig,environment:mapEnvironment()})
   } else if (action === 'import') {
     view.querySelector('#config-file').click()
   } else if (action === 'download') {
@@ -302,6 +438,11 @@ async function importFiles(files) {
 }
 
 view.addEventListener('change',event => {
+  if (event.target.hasAttribute('data-lock-reason')) {
+    const scope = event.target.closest('[data-lock-scope]').dataset.lockScope
+    const key = scope === 'global' ? 'global' : 'zone:' + String(data.config.zones[Number(scope)].id)
+    pauseReasons.set(key,event.target.value)
+  }
   if (event.target.id === 'filter') {
     filter = event.target.value
     render()
@@ -350,4 +491,5 @@ async function poll() {
   }
 }
 mapDialog.addEventListener('close',render)
+setInterval(tickLocks,1000)
 void poll()

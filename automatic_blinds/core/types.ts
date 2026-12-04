@@ -99,6 +99,7 @@ export type BlindsSummary = {
   at: string;
   trigger: "init" | "schedule" | "scene-change";
   result: string; // powód lub rezultat przebiegu
+  blockedTransition?: string;
   scene: "day" | "night";
   enabled: boolean;
   sun?: { azimuth?: number; elevation?: number };

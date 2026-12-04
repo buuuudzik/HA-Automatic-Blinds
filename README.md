@@ -37,9 +37,15 @@ Use **Configuration** to create or edit the automation settings, Home Assistant 
 
 Download your configuration from the panel to back it up. Importing any configuration pauses control. Keep household-specific configuration in a separate local directory.
 
+## Automation locks
+
+Use **Overview** to control automation, the day scene, the night scene and solar shading independently for the whole app or for one zone. A global lock also applies to every zone. Global day and night locks also prevent scheduled transitions to their respective scenes. Zone-only locks leave the shared scene helper available to other zones.
+
+Choose **Service**, **Cleaning** or **Other**, then **4 h**, **8 h** or **1 d** to pause all automatic actions in that scope. The panel shows the time remaining, the end time and elapsed progress. Use **End pause** to lift it early. The countdown and permanent switches survive a restart. Automation resumes on the normal schedule after a pause. The app does not replay scene actions skipped during the pause.
+
 ## Solar maps
 
-Open **Configuration → Zones → Solar map**. Upload a 2:1 equirectangular panorama or choose **Circular crop / fisheye** and adjust the center and zoom. To align the image with Home Assistant azimuth, select a geographical direction and mark where it appears in the photo. The map shows north at the top, the horizon on the outer edge and the zenith at the center.
+Each zone has a clickable minimap in **Overview** and **Configuration**. The shaded angular interval shows the configured azimuth and elevation range without snapping to cells. A dashed outline identifies an inactive angle range when the painted grid controls shading. The minimap in Configuration updates as you edit the angles. Open **Configuration → Zones → Solar map** for the larger view. Upload a 2:1 equirectangular panorama or choose **Circular crop / fisheye** and adjust the center and zoom. To align the image with Home Assistant azimuth, select a geographical direction and mark where it appears in the photo. The map shows north at the top, the horizon on the outer edge and the zenith at the center.
 
 Paint the cells where sunlight reaches the window. The grid has 18 elevation bands of 5° and 96 azimuth segments of 3.75°. Level 0 means blocked or unmarked. Levels 1–3 let you annotate each window, and the combined grid takes the highest level per cell. Add up to 12 windows with individual photos and masks for each zone.
 

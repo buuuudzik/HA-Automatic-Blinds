@@ -1,6 +1,6 @@
 import {
   AZIMUTH_STEP, BANDS, CELLS, ELEVATION_STEP, EMPTY_MASK, MAX_IMAGE_LENGTH, SEGMENTS,
-  combineWindows, normalizeAzimuth, solarCell,
+  combineWindows, continuousSolarRange, normalizeAzimuth, solarCell,
 } from './solar-grid.js'
 import {calculateSunPaths} from './sun-paths.js'
 
@@ -9,6 +9,7 @@ const CENTER = SIZE / 2
 const RADIUS = CENTER - 25
 const RAD = Math.PI / 180
 const COLORS = ['transparent','#ffdf4485','#ff8b38a0','#ec504bc0']
+const RANGE_COLOR = '#62e1ff'
 const PATH_COLORS = {minPath:'#52c8ff',maxPath:'#ed84ff',todayPath:'#88ff91'}
 const directions = [['north',0],['east',90],['south',180],['west',270]]
 const newWindow = name => ({name, mask:EMPTY_MASK, rotation:0, projection:'panorama', crop:{x:.5,y:.5,zoom:1}})
@@ -82,8 +83,205 @@ function polarPanorama(image) {
   return output
 }
 
+function sourcePhoto(g,win,image,projected) {
+  if (!image || !win) return
+  g.save()
+  g.translate(CENTER,CENTER)
+  g.rotate(win.rotation * RAD)
+  if (win.projection === 'panorama' && projected) {
+    g.drawImage(projected,-RADIUS,-RADIUS)
+  } else {
+    const {x,y,zoom} = win.crop
+    const base = Math.min(image.width,image.height) / zoom
+    const left = Math.max(0,Math.min(image.width - base,x * image.width - base / 2))
+    const top = Math.max(0,Math.min(image.height - base,y * image.height - base / 2))
+    g.drawImage(image,left,top,base,base,-RADIUS,-RADIUS,2 * RADIUS,2 * RADIUS)
+  }
+  g.restore()
+}
+
+function sky(g) {
+  g.save()
+  g.beginPath()
+  g.arc(CENTER,CENTER,RADIUS,0,Math.PI * 2)
+  g.clip()
+  g.fillStyle = '#203b39'
+  g.fillRect(0,0,SIZE,SIZE)
+}
+
+function annularSector(start,span,lower,upper) {
+  const shape = new Path2D()
+  const outer = RADIUS * (1 - lower / 90)
+  const inner = RADIUS * (1 - upper / 90)
+  const from = (start - 90) * RAD
+  const to = from + span * RAD
+  if (span === 360) {
+    shape.arc(CENTER,CENTER,outer,from,to)
+    shape.moveTo(CENTER + inner * Math.cos(to),CENTER + inner * Math.sin(to))
+    if (inner > 0) shape.arc(CENTER,CENTER,inner,to,from,true)
+  } else if (span === 0) {
+    shape.moveTo(...point(start,lower))
+    shape.lineTo(...point(start,upper))
+  } else {
+    shape.arc(CENTER,CENTER,outer,from,to)
+    if (inner > 0) shape.arc(CENTER,CENTER,inner,to,from,true)
+    else shape.lineTo(CENTER,CENTER)
+    shape.closePath()
+  }
+  return shape
+}
+
+const cells = Array.from({length:CELLS})
+function drawMask(g,mask) {
+  for (let i = 0; i < CELLS; i++) {
+    if (mask[i] === '0') continue
+    const [azimuth,elevation] = decode(i)
+    cells[i] ??= annularSector(azimuth,AZIMUTH_STEP,elevation,elevation + ELEVATION_STEP)
+    g.fillStyle = COLORS[Number(mask[i])]
+    g.fill(cells[i])
+  }
+}
+
+function drawRange(g,range,mapActive,compact = false) {
+  if (!range) return
+  const {start,span,lower,upper} = range
+  const shape = annularSector(start,span,lower,upper)
+  g.save()
+  if (!mapActive) {
+    g.fillStyle = '#4cd9ff45'
+    g.fill(shape)
+  } else {
+    g.setLineDash(compact ? [14,10] : [5,4])
+  }
+  g.lineWidth = compact ? 8 : 3
+  g.strokeStyle = RANGE_COLOR
+  g.stroke(shape)
+  g.restore()
+}
+
+function drawPath(g,path,width) {
+  g.beginPath()
+  let tracing = false
+  for (const sun of path.points) {
+    if (sun.elevation < -5) {tracing = false; continue}
+    const next = point(sun.azimuth,sun.elevation)
+    if (tracing) g.lineTo(...next)
+    else g.moveTo(...next)
+    tracing = true
+  }
+  g.strokeStyle = PATH_COLORS[path.key]
+  g.lineWidth = width
+  g.setLineDash(path.key === 'todayPath' ? [] : [5,4])
+  g.stroke()
+  g.setLineDash([])
+}
+
+function drawSun(g,sun,radius,width) {
+  if (solarCell(sun?.azimuth,sun?.elevation) < 0) return
+  g.beginPath()
+  g.arc(...point(sun.azimuth,sun.elevation),radius,0,Math.PI * 2)
+  g.fillStyle = '#ffe46a'
+  g.fill()
+  g.lineWidth = width
+  g.strokeStyle = '#161e1c'
+  g.stroke()
+}
+
+function drawCompass(g,color,compact = false) {
+  g.lineWidth = compact ? 5 : 2
+  g.strokeStyle = '#789690'
+  g.beginPath()
+  g.arc(CENTER,CENTER,RADIUS,0,Math.PI * 2)
+  g.stroke()
+  g.font = `bold ${compact ? 45 : 15}px system-ui`
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillStyle = color
+  const inset = compact ? 8 : -4
+  for (const [direction,azimuth] of directions) {
+    const label = direction[0].toUpperCase()
+    const position = point(azimuth,inset)
+    if (compact) {
+      g.lineWidth = 6
+      g.strokeStyle = '#203b39'
+      g.strokeText(label,...position)
+    }
+    g.fillText(label,...position)
+  }
+}
+
+const assets = new Map()
+function loadPhoto(url) {
+  if (!assets.has(url)) {
+    if (assets.size >= 12) assets.delete(assets.keys().next().value)
+    const source = new Image()
+    source.src = url
+    assets.set(url,source.decode().then(() => ({source})).catch(() => null))
+  }
+  return assets.get(url)
+}
+
+let cachedPaths
+let cachedPathsKey
+function pathsFor(environment) {
+  if (!environment.location) return []
+  const {location,timeZone} = environment
+  const day = new Intl.DateTimeFormat('en-CA',{timeZone,dateStyle:'short'}).format(Date.now())
+  const key = JSON.stringify([location,timeZone,day])
+  if (key !== cachedPathsKey) {
+    cachedPathsKey = key
+    cachedPaths = calculateSunPaths(location,timeZone)
+  }
+  return cachedPaths
+}
+
+export function solarRangeLabel(settings) {
+  const range = continuousSolarRange(settings)
+  if (!range) return ''
+  const degrees = value => String(Math.round(value * 100) / 100) + '°'
+  const {start,span,lower,upper} = range
+  const azimuth = span === 360 ? '0°–360°' : degrees(start) + '–' + degrees(normalizeAzimuth(start + span))
+  return `Az ${azimuth} · El ${degrees(lower)}–${degrees(upper)}`
+}
+
+const previewRevision = new WeakMap()
+export function drawZonePreview(node,zone,environment) {
+  const {solarMap,sunConfig} = zone
+  const win = solarMap?.windows.find(window => window.image)
+  const mask = solarMap ? combineWindows(solarMap.windows) : EMPTY_MASK
+  const range = continuousSolarRange(sunConfig)
+  const path = pathsFor(environment).find(path => path.key === 'todayPath')
+  const revision = Symbol()
+  previewRevision.set(node,revision)
+
+  function paint(photo) {
+    if (previewRevision.get(node) !== revision || !node.isConnected) return
+    const g = node.getContext('2d')
+    const scale = node.width / SIZE
+    g.setTransform(scale,0,0,scale,0,0)
+    g.clearRect(0,0,SIZE,SIZE)
+    sky(g)
+    sourcePhoto(g,win,photo?.source,photo?.panorama)
+    drawMask(g,mask)
+    drawRange(g,range,solarMap?.enabled,true)
+    if (path) drawPath(g,path,7)
+    drawSun(g,environment.sun,17,5)
+    g.restore()
+    drawCompass(g,'#fff',true)
+  }
+
+  paint()
+  if (win) {
+    void loadPhoto(win.image).then(photo => {
+      if (!photo || !node.isConnected || previewRevision.get(node) !== revision) return
+      if (win.projection === 'panorama') photo.panorama ??= polarPanorama(photo.source)
+      paint(photo)
+    })
+  }
+}
+
 export function createSolarMap(dialog,{t,escape,icon}) {
-  let model, index, combined, edit, apply, zone, environment
+  let model, index, combined, edit, apply, zone, environment, settings
   let brush = 2
   let calibrate = false
   let reference = 0
@@ -96,9 +294,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   let loading = false
   let issue = ''
   let paths = []
-  let pathsKey
   let frame
-  let geometry
 
   const field = (label, markup) => `<label class="editor-field">${escape(t(label))}${markup}</label>`
   const action = (name,label,symbol) => `<button type="button" data-map="${name}">${icon(symbol)}${escape(t(label))}</button>`
@@ -116,12 +312,13 @@ export function createSolarMap(dialog,{t,escape,icon}) {
           <canvas width="${SIZE}" height="${SIZE}" tabindex="0" aria-label="${escape(t('mapCanvasLabel'))}"></canvas>
           <div class="solar-legend">${Object.entries(PATH_COLORS).map(([key]) =>
             `<span data-path-key="${key}">${escape(t(key))}<small></small></span>`).join('')}</div>
+          <p class="solar-range-readout" id="map-range" hidden></p>
           <p class="muted" id="map-location-hint" hidden></p>
           <output class="solar-cell-status"></output>
         </div>
         <div class="solar-tools">
-          ${field('mapWindow',`<select id="map-window">${model.windows.map((w,i) => option(i,w.name || t('mapWindow') + ' ' + (i + 1),index === i)).join('')}</select>`)}
-          ${toggle('map-combined','combinedMap',combined)}
+          ${model.windows.length ? field('mapWindow',`<select id="map-window">${model.windows.map((w,i) => option(i,w.name || t('mapWindow') + ' ' + (i + 1),index === i)).join('')}</select>`) : ''}
+          ${model.windows.length ? toggle('map-combined','combinedMap',combined) : ''}
           ${edit ? `${toggle('map-enabled','mapUseForControl',model.enabled)}
           <div class="actions">${action('add','mapAddWindow','add')}${action('remove','mapRemoveWindow','trash')}</div>
           <fieldset ${win ? '' : 'disabled'}>
@@ -154,7 +351,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     issueNode.hidden = !issue
     issueNode.textContent = issue ? t(issue) : ''
     const hint = calibrate ? 'mapClickDirection' : combined ? 'mapCombinedHint' : edit ? 'mapPaintHint' : 'mapPreviewHint'
-    dialog.querySelector('#map-hint').textContent = t(hint)
+    dialog.querySelector('#map-hint').textContent = model.windows.length ? t(hint) : ''
     for (const [action,disabled] of [
       ['remove',!map || loading],['add',model.windows.length >= 12 || loading],
       ['apply',loading],['undo',!undo.length || combined],['clear',combined],
@@ -167,6 +364,11 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     const [azimuth,elevation] = cursor < 0 ? [0,0] : decode(cursor)
     const text = cursor < 0 ? '' : `Az ${azimuth}° / El ${elevation}° · ${t('mapLevel' + mask[cursor])} · `
     dialog.querySelector('.solar-cell-status').textContent = text + count + '/' + CELLS + ' · ' + t('mapGridSize')
+    const range = dialog.querySelector('#map-range')
+    const label = solarRangeLabel(settings)
+    range.hidden = !label
+    range.textContent = label ? t(model.enabled ? 'mapInactiveRange' : 'mapConfiguredRange') + ' · ' + label : ''
+    range.classList.toggle('inactive',model.enabled)
     const legend = dialog.querySelector('.solar-legend')
     legend.hidden = !paths.length
     const locationHint = dialog.querySelector('#map-location-hint')
@@ -210,54 +412,15 @@ export function createSolarMap(dialog,{t,escape,icon}) {
     })
   }
 
-  function makeGeometry() {
-    return Array.from({length:CELLS},(_,index) => {
-      const [azimuth,elevation] = decode(index)
-      const outer = RADIUS * (1 - elevation / 90)
-      const inner = RADIUS * (1 - (elevation + ELEVATION_STEP) / 90)
-      const a = (azimuth - 90) * RAD
-      const b = (azimuth + AZIMUTH_STEP - 90) * RAD
-      const shape = new Path2D()
-      shape.arc(CENTER,CENTER,outer,a,b)
-      shape.arc(CENTER,CENTER,Math.max(0,inner),b,a,true)
-      shape.closePath()
-      return shape
-    })
-  }
-
   function draw() {
     syncImage()
-    geometry ??= makeGeometry()
     const win = active()
     const g = polar().getContext('2d')
     const mask = combined ? combineWindows(model.windows) : win?.mask ?? EMPTY_MASK
     g.clearRect(0,0,SIZE,SIZE)
-    g.save()
-    g.beginPath()
-    g.arc(CENTER,CENTER,RADIUS,0,Math.PI * 2)
-    g.clip()
-    g.fillStyle = '#203b39'
-    g.fillRect(0,0,SIZE,SIZE)
-    if (sourceImage && win) {
-      g.save()
-      g.translate(CENTER,CENTER)
-      g.rotate(win.rotation * RAD)
-      if (win.projection === 'panorama' && projection) {
-        g.drawImage(projection,-RADIUS,-RADIUS)
-      } else {
-        const {x,y,zoom} = win.crop
-        const base = Math.min(sourceImage.width,sourceImage.height) / zoom
-        const left = Math.max(0,Math.min(sourceImage.width - base,x * sourceImage.width - base / 2))
-        const top = Math.max(0,Math.min(sourceImage.height - base,y * sourceImage.height - base / 2))
-        g.drawImage(sourceImage,left,top,base,base,-RADIUS,-RADIUS,2 * RADIUS,2 * RADIUS)
-      }
-      g.restore()
-    }
-    for (let i = 0; i < CELLS; i++) {
-      if (mask[i] === '0') continue
-      g.fillStyle = COLORS[Number(mask[i])]
-      g.fill(geometry[i])
-    }
+    sky(g)
+    sourcePhoto(g,win,sourceImage,projection)
+    drawMask(g,mask)
     g.strokeStyle = sourceImage ? '#ffffff45' : '#b0dad65c'
     g.lineWidth = .65
     g.beginPath()
@@ -271,50 +434,17 @@ export function createSolarMap(dialog,{t,escape,icon}) {
       g.lineTo(...point(segment * AZIMUTH_STEP,0))
     }
     g.stroke()
-    for (const path of paths) {
-      g.beginPath()
-      let tracing = false
-      for (const sun of path.points) {
-        if (sun.elevation < -5) {tracing = false; continue}
-        const next = point(sun.azimuth,sun.elevation)
-        if (tracing) g.lineTo(...next)
-        else g.moveTo(...next)
-        tracing = true
-      }
-      g.strokeStyle = PATH_COLORS[path.key]
-      g.lineWidth = path.key === 'todayPath' ? 3 : 2
-      g.setLineDash(path.key === 'todayPath' ? [] : [5,4])
-      g.stroke()
-    }
-    g.setLineDash([])
-    const {sun} = environment
-    if (solarCell(sun?.azimuth,sun?.elevation) >= 0) {
-      g.beginPath()
-      g.arc(...point(sun.azimuth,sun.elevation),6,0,Math.PI * 2)
-      g.fillStyle = '#ffe46a'
-      g.fill()
-      g.lineWidth = 2
-      g.strokeStyle = '#161e1c'
-      g.stroke()
-    }
+    drawRange(g,continuousSolarRange(settings),model.enabled)
+    for (const path of paths) drawPath(g,path,path.key === 'todayPath' ? 3 : 2)
+    drawSun(g,environment.sun,6,2)
     if (cursor >= 0) {
+      const [azimuth,elevation] = decode(cursor)
       g.strokeStyle = '#fff'
       g.lineWidth = 2
-      g.stroke(geometry[cursor])
+      g.stroke(annularSector(azimuth,AZIMUTH_STEP,elevation,elevation + ELEVATION_STEP))
     }
     g.restore()
-    g.lineWidth = 2
-    g.strokeStyle = '#789690'
-    g.beginPath()
-    g.arc(CENTER,CENTER,RADIUS,0,Math.PI * 2)
-    g.stroke()
-    g.font = 'bold 15px system-ui'
-    g.textAlign = 'center'
-    g.textBaseline = 'middle'
-    g.fillStyle = getComputedStyle(dialog).color
-    for (const [direction,azimuth] of directions) {
-      g.fillText(direction[0].toUpperCase(),...point(azimuth,-4))
-    }
+    drawCompass(g,getComputedStyle(dialog).color)
   }
 
   function coordinates(event) {
@@ -497,12 +627,7 @@ export function createSolarMap(dialog,{t,escape,icon}) {
 
   function update(next) {
     environment = next
-    const day = new Intl.DateTimeFormat('en-CA',{timeZone:next.timeZone,dateStyle:'short'}).format(Date.now())
-    const key = JSON.stringify([next.location,next.timeZone,day])
-    if (key !== pathsKey) {
-      pathsKey = key
-      paths = next.location ? calculateSunPaths(next.location,next.timeZone) : []
-    }
+    paths = pathsFor(environment)
     if (dialog.open) {
       updateStatus()
       requestDraw()
@@ -510,11 +635,12 @@ export function createSolarMap(dialog,{t,escape,icon}) {
   }
 
   return {
-    open({name,map,onApply,environment}) {
-      model = structuredClone(map ?? {enabled:false,windows:[newWindow(t('mapWindow') + ' 1')]})
+    open({name,map,range,onApply,environment}) {
+      model = structuredClone(map ?? {enabled:false,windows:onApply ? [newWindow(t('mapWindow') + ' 1')] : []})
       edit = Boolean(onApply)
       apply = onApply
       zone = name
+      settings = range
       index = Math.max(0,model.windows.findIndex(window => window.image))
       combined = !edit
       calibrate = false
@@ -522,7 +648,6 @@ export function createSolarMap(dialog,{t,escape,icon}) {
       cursor = -1
       loading = false
       undo = []
-      pathsKey = undefined
       update(environment)
       render()
       dialog.showModal()

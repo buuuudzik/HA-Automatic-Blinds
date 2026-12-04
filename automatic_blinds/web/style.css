@@ -147,3 +147,39 @@ td:first-child { white-space: nowrap; }
   .solar-figure { position: static; width: 100%; }
   .solar-tools { width: 100%; max-height: 34dvh; overflow-y: auto; padding: .25rem; }
 }
+
+.zone-preview {
+  justify-content: flex-start; width: fit-content; max-width: 100%; gap: .65rem;
+  padding: .3rem .65rem .3rem .3rem; text-align: start; background: var(--bg);
+}
+.zone > .zone-preview { margin: .15rem 0 .45rem; }
+.editor-solar > .zone-preview { margin-bottom: .35rem; }
+.solar-minimap { width: 88px; height: 88px; flex: none; }
+.zone-preview-text { display: grid; min-width: 0; gap: .15rem; }
+.zone-preview-text strong { display: flex; align-items: center; gap: .35rem; }
+.zone-preview-text .muted { font-variant-numeric: tabular-nums; }
+.solar-range-readout {
+  display: flex; align-items: baseline; gap: .4rem; margin-top: .55rem;
+  color: var(--muted); font-size: .88rem; font-variant-numeric: tabular-nums;
+}
+.solar-range-readout::before {
+  content: ''; flex: 0 0 1.15rem; border-top: 3px solid #16a1bd;
+}
+.solar-range-readout.inactive::before { border-top-style: dashed; }
+
+.lock-panel { display: grid; gap: .45rem; margin-block: .4rem .65rem; }
+.global-controls .lock-panel { margin: 0; }
+.lock-title { font-size: .88rem; }
+.lock-toggles, .lock-durations, .lock-timer { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.lock-toggles button, .lock-durations button, .lock-countdown button, .lock-timer select {
+  min-height: 2rem; padding: .3rem .5rem; font-size: .84rem;
+}
+.lock-toggles button[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
+.lock-toggles button[aria-pressed="false"] { color: var(--amber); background: var(--sand); }
+.lock-toggles button[aria-pressed="false"] .icon { color: inherit; }
+.lock-timer label { display: inline-flex; gap: .35rem; align-items: center; font-size: .84rem; }
+.lock-countdown { background: var(--sand); color: var(--amber); padding: .45rem .6rem; border-radius: 8px; }
+.lock-countdown .zone-head { gap: .35rem; margin: 0; }
+.lock-countdown .zone-head span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; font-size: .82rem; }
+.lock-remaining { font-size: .88rem; font-variant-numeric: tabular-nums; }
+.lock-countdown progress { display: block; width: 100%; height: .45rem; margin-top: .3rem; accent-color: var(--amber); }

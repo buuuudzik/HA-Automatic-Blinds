@@ -56,6 +56,10 @@ export function createApp(runtime, {ingress = '172.30.32.2'} = {}) {
         await runtime.import(await body(request))
         return json(response,200,{ok:true})
       }
+      if (request.method === 'POST' && path === 'api/locks') {
+        await runtime.changeLock(await body(request))
+        return json(response,200,{ok:true})
+      }
       if (request.method === 'POST' && path === 'api/control') {
         await runtime.arm((await body(request)).armed)
         return json(response,200,{ok:true})

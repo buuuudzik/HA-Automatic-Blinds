@@ -24,3 +24,20 @@ export function windowLevel(windows,index) {
 export function combineWindows(windows) {
   return Array.from({length:CELLS},(_,index) => windowLevel(windows,index)).join('')
 }
+
+// The angle-based controller accepts offsets relative to the window direction.
+export function continuousSolarRange(settings) {
+  if (!settings) return null
+  const {azimuthDirection,azimuthMinOffset,azimuthMaxOffset,elevationMin,elevationMax} = settings
+  if (![azimuthDirection,azimuthMinOffset,azimuthMaxOffset,elevationMin,elevationMax].every(Number.isFinite)) return null
+  const low = Math.max(-180,azimuthMinOffset)
+  const high = Math.min(180,azimuthMaxOffset)
+  const lower = Math.max(0,elevationMin)
+  const upper = Math.min(90,elevationMax)
+  if (low > high || lower > upper) return null
+  return {
+    start:normalizeAzimuth(azimuthDirection + low),
+    span:high - low,
+    lower, upper,
+  }
+}
