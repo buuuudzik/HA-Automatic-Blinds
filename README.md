@@ -54,11 +54,11 @@ Set each zone’s distance from the bedroom in rooms (B0 for the bedroom, then B
 
 In **Edit full configuration**, choose a limit (four blinds at a time by default), two groups (**Bedroom and other rooms**), or **All at once**. For staggered scenes, the next group starts after the longest configured travel time in the previous group. Each blind defaults to 30 seconds.
 
-Solar shading waits 15 minutes by default after the estimated end of the last day-scene movement in each zone. Change the default globally or override it per zone. The regular solar correction schedule still determines the first eligible check after the delay.
+Solar shading waits 15 minutes by default after the estimated end of the last day-scene movement in each zone. Change the default globally or override it per zone. The regular solar correction schedule still determines the first eligible check after the delay. Enable **Go straight to shading at zero delay** to use the shading position as the day scene target for a zone whose effective delay is zero and whose solar rules call for shading at the transition. These blinds still move in their assigned groups.
 
 ## Set up a zone before installing blinds
 
-New zones start without blinds. In **Configuration**, choose **Add zone** or **Edit zone** to open a form for just that zone. Save from the toolbar above the form. Use **Edit full configuration** to adjust global settings or work across several zones. Zone sections start collapsed in that form. Saving edits preserves the current automation state. Use **Add blind** for each cover when you are ready. Zone minimaps mark the current Sun. A dashed marker at the rim shows its direction below the horizon.
+New zones start without blinds. In **Configuration**, choose **Add zone** or **Edit zone** to open a form for just that zone. Save from the toolbar above the form. Use **Edit full configuration** to adjust global settings or work across several zones. Zone sections start collapsed in that form. Saving edits preserves the current automation state. Use **Add blind** for each cover when you are ready. Zone minimaps mark the current Sun. A dimmer flare at the rim shows its direction below the horizon.
 
 ## Prepare 360° photos
 
@@ -70,7 +70,7 @@ Use **Clean up photo sections** to remove entire quadrants or custom azimuth and
 
 If you know the bearing of a visible landmark, open **Align using a measured bearing**. Enter its azimuth from true north (0–360°, decimals accepted), choose **Mark reference point**, and click the landmark or aim the crosshair and press Enter. The editor uses that bearing to align all four directions.
 
-If the Sun is visible, open **Align using the Sun** in the 360° preview. Enter the capture date, local time, UTC offset in effect when the photo was taken, and camera coordinates. The editor pre-fills coordinates from Home Assistant when available. Choose **Mark the Sun** and click the center of its disk. The computed solar azimuth aligns the compass directions and PNG export. The elevation difference can help you check the camera level and lens calibration.
+If the Sun is visible, open **Align using the Sun** in the 360° preview. Enter the capture date, local time, UTC offset in effect when the photo was taken, and camera coordinates. The editor pre-fills coordinates from Home Assistant when available. Choose **Mark the Sun** and click the center of its disk. The computed solar azimuth aligns the compass directions and PNG export. The elevation difference can help you check the camera level and lens calibration. After alignment, **Show the Sun** overlays a flare on the previews. It uses the entered capture time and camera coordinates when available, or the current Sun position from Home Assistant. Toggle it to compare the computed position with the original photo.
 
 Use **Lens corrections and camera profiles** to reuse calibration across photos. The ABM preset loads the original elevation corrections. In the JSON, `elevation` contains pairs of [true elevation in degrees, apparent minus true elevation in degrees]. Intermediate points are interpolated. The optional `radial` array contains four polynomial coefficients applied to the lens angle in radians. Fisheye profiles also save the applied crop and camera orientation. On another photo, select the profile and use **Apply saved crop** and **Apply saved camera orientation** independently. Crop proportions scale to the new photo. North is set per photo. Profiles are kept in the current browser.
 

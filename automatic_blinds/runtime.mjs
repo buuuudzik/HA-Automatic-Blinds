@@ -4,7 +4,7 @@ import {dirname} from 'node:path'
 import {AutomaticBlinds, MANUAL_LOCK_MS, SUMMARY_KEY, isSceneCommand, fromDevicePosition, toDevicePosition} from './core.mjs'
 import {coverMovement, isCommandMovement} from './cover-movement.mjs'
 import {exportConfig, validateConfig} from './configuration.mjs'
-import {bedroomDistance,DEFAULT_SHADE_DELAY,DEFAULT_TRAVEL_SECONDS,sceneGroups} from './scene-movement.mjs'
+import {bedroomDistance,DEFAULT_TRAVEL_SECONDS,sceneGroups,shadeDelayMinutes} from './scene-movement.mjs'
 
 const RECORD_LIMIT = 1000
 const RECORD_AGE = 30 * 24 * 60 * 60 * 1000
@@ -188,7 +188,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const id = String(zone.id)
       if (!zone.blinds.length) continue
       const completedAt = progress && Object.hasOwn(progress.ends,id) ? progress.ends[id] : transition
-      const minutes = zone.shadeDelayMinutes ?? config.settings.shadeDelayMinutes ?? DEFAULT_SHADE_DELAY
+      const minutes = shadeDelayMinutes(zone,config.settings)
       const until = completedAt + minutes*60_000
       if (!holds.has(id) && until > at) holds.set(id,{until})
     }
@@ -202,8 +202,9 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     sceneTimer.unref()
   }
 
-  function sceneMovement(entry,plan,timestamp) {
-    const zone = config.zones.find(zone => String(zone.id) === entry.zoneId)
+  function sceneMovement(entry,plan,timestamp,engine) {
+    const index = config.zones.findIndex(zone => String(zone.id) === entry.zoneId)
+    const zone = config.zones[index]
     const blind = zone?.blinds.find(blind => blind.entityId === entry.entityId)
     const scopeAllows = scope => scope?.enabled !== false && scope?.[plan.scene] !== false &&
       !(scope?.pause?.until > timestamp)
@@ -212,7 +213,12 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         (config.entities.enabledStatus && states.get(config.entities.enabledStatus)?.state !== 'on')) return
     const manualAt = data.manualMoves[entry.entityId]
     if (manualAt > plan.startedAt || (plan.scene === 'night' && manualAt + MANUAL_LOCK_MS > timestamp)) return
-    const current = directMovement(blind,entry.target,entry)
+    const shade = engine?.supportsDirectShade(blind) ? engine.directDayShade(zone,index,plan.startedAt) : undefined
+    const target = plan.scene === 'day' ? shade?.target ?? 0 : entry.target
+    const reason = shade ? 'Day scene: direct shading · ' + shade.reason :
+      target !== entry.target ? 'Day scene: opening' : entry.reason
+    const current = directMovement(blind,target,{...entry,reason})
+    if (shade && current.previous === target) return
     return {...entry,...current,service:entry.service ?? current.service,
       at:new Date(timestamp).toISOString(),travelSeconds:blind.travelSeconds ?? DEFAULT_TRAVEL_SECONDS}
   }
@@ -233,7 +239,10 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     while (!stopped && connected && plan.groups.length && data.sceneBusyUntil <= now() &&
         scenePlanMatches(plan,states.get(config.entities.dayNightScene))) {
       const timestamp = now()
-      const movements = plan.groups.shift().map(entry => sceneMovement(entry,plan,timestamp)).filter(Boolean)
+      const engine = plan.scene === 'day' && config.settings.shadeDirectlyOnDay ?
+        new AutomaticBlinds(config,() => timestamp,undefined,states,clock,undefined,
+          {global:data.locks.global,zones:config.zones.map(zoneLock)}) : undefined
+      const movements = plan.groups.shift().map(entry => sceneMovement(entry,plan,timestamp,engine)).filter(Boolean)
       if (!movements.length) continue
       const pending = movements.filter(entry => entry.status === 'pending')
       const previous = data.dayProgress?.ends ?? {}

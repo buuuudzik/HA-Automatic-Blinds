@@ -92,6 +92,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             ${(draft.settings.sceneGrouping ?? 'limited') === 'limited' ?
               integer('settings.sceneMaxConcurrent','sceneMaxConcurrent',draft.settings.sceneMaxConcurrent,1,1000,4) : ''}
             ${integer('settings.shadeDelayMinutes','shadeDelayMinutes',draft.settings.shadeDelayMinutes,0,1440,15)}
+            ${check('settings.shadeDirectlyOnDay','shadeDirectlyOnDay',draft.settings.shadeDirectlyOnDay)}
           </div>
         </section>
         <section class="panel">${title('entities','inputs')}

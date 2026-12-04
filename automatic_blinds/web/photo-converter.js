@@ -1,6 +1,7 @@
 import {cameraBearing,cleanSkySections,convertSky,domeBearing,domePoint,legacyElevation,renderDome,skyRay,skySource,
   sourceProjection,turnCameraQuarter,validateElevation} from './photo-projection.js'
-import {PATH_COLORS,pathsFor,sunPosition} from './sun-paths.js'
+import {currentSun,PATH_COLORS,pathsFor,sunPosition} from './sun-paths.js'
+import {drawSunFlare} from './sun-marker.js'
 import {MAX_IMAGE_LENGTH} from './solar-grid.js'
 
 const SIZE = 580
@@ -80,6 +81,7 @@ function paintGuides(ctx,grid,showDirections = true) {
 export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   let original, crop, appliedCrop, cropDrag, cropFree = false
   let bearingValid = false, paths = [], showPaths = true
+  let showSun = true, liveSun, markerSun, fromCapture = false
   let source, filename = '', request = 0, pending, clean, coverage = 0
   let settings = {...defaults}, storedCalibration = emptyCalibration, issue = '', pickingNorth = false
   let profiles = loadProfiles(), chosen = '', profileName = ''
@@ -191,6 +193,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
               aria-label="${escape(t('photoLookAround'))}" aria-describedby="photo-viewer-hint"></canvas>
           </div>
           <div class="photo-sun-paths">
+            <label class="editor-check"><input id="photo-show-sun" type="checkbox" ${showSun ? 'checked' : ''}>${escape(t('photoShowSun'))}</label>
+            <p class="muted" id="photo-sun-marker-status"></p>
             <label class="editor-check"><input id="photo-show-sun-paths" type="checkbox" ${showPaths ? 'checked' : ''} ${paths.length ? '' : 'disabled'}>${escape(t('photoSunPaths'))}</label>
             <div class="solar-legend" id="photo-path-legend" ${showPaths && paths.length ? '' : 'hidden'}>
               ${paths.map(({key,date}) => `<span data-path-key="${key}">${escape(t(key))} <small>${escape(date)}</small></span>`).join('')}
@@ -305,6 +309,13 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   }
 
   function refreshStatus() {
+    const markerStatus = root.querySelector('#photo-sun-marker-status')
+    if (markerStatus) {
+      markerStatus.hidden = !showSun
+      markerStatus.textContent = !markerSun ? t('mapSunUnavailable') :
+        !bearingValid ? t('photoSunNeedsNorth') :
+        `${t(fromCapture ? 'photoSunAtCapture' : 'mapLiveSun')} · Az ${markerSun.azimuth.toFixed(1)}° · El ${markerSun.elevation.toFixed(1)}°${markerSun.elevation < 0 ? ' · ' + t('mapBelowHorizon') : ''}`
+    }
     const hint = root.querySelector('#photo-hint')
     if (!hint) return
     hint.textContent = t(pickingNorth ? 'photoPickNorthSource' : bearingValid ? 'photoNorthConfirmed' : 'photoNorthNeeded')
@@ -425,6 +436,37 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     root.querySelector(`[data-photo="${focus}"]`)?.focus({preventScroll:true})
   }
 
+  function captureSun() {
+    const {time,offset,latitude,longitude} = capture
+    const timestamp = /^[+-](?:0[0-9]|1[0-4]):[0-5][0-9]$/.test(offset.trim()) ? Date.parse(time + offset.trim()) : NaN
+    const lat = Number(latitude), lon = Number(longitude)
+    if (!Number.isFinite(timestamp) || !latitude.trim() || !longitude.trim() ||
+        !Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180) return
+    return sunPosition(lat,lon,timestamp)
+  }
+
+  function updateSunMarker() {
+    const atCapture = captureSun()
+    fromCapture = Boolean(atCapture)
+    markerSun = atCapture ?? liveSun
+  }
+
+  function paintSunMarker(ctx,project,allowBelowHorizon = false) {
+    if (!showSun || !bearingValid || !markerSun || viewerPick === 'sun') return
+    const {azimuth,elevation} = markerSun
+    if (elevation < 0 && !allowBelowHorizon) return
+    const position = project(azimuth,Math.max(0,elevation))
+    if (position) drawSunFlare(ctx,...position.slice(0,2),ctx.canvas.width < 400 ? 25 : 31,elevation < 0)
+  }
+
+  function paintSkyMarker(ctx,project,allowBelowHorizon) {
+    const radius = ctx.canvas.width / 2
+    paintSunMarker(ctx,(azimuth,elevation) => {
+      const point = project(azimuth,elevation)
+      if (point) return [radius * (1 + point[0]),radius * (1 - point[1])]
+    },allowBelowHorizon)
+  }
+
   function drawSource(projection,frame) {
     const g = root.querySelector('#photo-source').getContext('2d')
     const box = sourceBox()
@@ -476,6 +518,10 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       g.fill()
       g.stroke()
     }
+    paintSunMarker(g,(azimuth,elevation) => {
+      const pixel = sky?.pixel(azimuth,elevation)
+      if (pixel) return [box.x + pixel[0]*box.scale,box.y + pixel[1]*box.scale]
+    })
   }
 
   function paintDomeCompass(ctx) {
@@ -566,6 +612,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     ctx.putImageData(new ImageData(result,VIEW_SIZE,VIEW_SIZE),0,0)
     paintSunPaths(ctx,(azimuth,elevation) => domePoint(look,azimuth,elevation))
     paintDomeCompass(ctx)
+    paintSkyMarker(ctx,(azimuth,elevation) => domePoint(look,azimuth,elevation))
     const center = VIEW_SIZE / 2
     ctx.strokeStyle = viewerPick ? '#76efaf' : '#fff'
     ctx.lineWidth = 2
@@ -621,16 +668,12 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     }
     solarResult = undefined
     if (mode === 'sun') {
-      const {time,offset,latitude,longitude} = capture
-      const timestamp = /^[+-](?:0[0-9]|1[0-4]):[0-5][0-9]$/.test(offset.trim()) ? Date.parse(time + offset.trim()) : NaN
-      const lat = Number(latitude), lon = Number(longitude)
-      if (!Number.isFinite(timestamp) || !latitude.trim() || !longitude.trim() ||
-          !Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180) {
+      const sun = captureSun()
+      if (!sun) {
         solarIssue = 'photoBadCapture'
         refreshStatus()
         return
       }
-      const sun = sunPosition(lat,lon,timestamp)
       if (sun.elevation < 0 || sun.elevation >= 84.5) {
         solarIssue = 'photoSunUnsuitable'
         refreshStatus()
@@ -693,6 +736,10 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       ctx.strokeStyle = stroke
       ctx.stroke()
     }
+    paintSunMarker(ctx,(azimuth,elevation) => {
+      const point = position(azimuth,elevation)
+      if (point[2] >= 0) return point
+    })
     // Project the camera's optical axis into the same world frame as the dome.
     const {east,north,up} = sky.frame
     const [x,y] = project(east[2],north[2],up[2])
@@ -745,11 +792,13 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         ctx.clearRect(0,0,SIZE,SIZE)
         ctx.drawImage(clean,0,0)
         paintGuides(ctx,settings.guides,bearingValid)
-        paintSunPaths(ctx,(azimuth,elevation) => {
+        const project = (azimuth,elevation) => {
           const angle = azimuth*Math.PI/180
           const radius = 1-elevation/90
           return [Math.sin(angle)*radius,Math.cos(angle)*radius]
-        })
+        }
+        paintSunPaths(ctx,project)
+        paintSkyMarker(ctx,project,true)
       } else {
         drawViewer()
       }
@@ -811,6 +860,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       lookReady = false
       solarResult = undefined
       capture.time = ''
+      updateSunMarker()
       sections = []
       sectionDraft = {...sectionDefaults}
       sectionError = ''
@@ -916,6 +966,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     }
     if (input.dataset.capture) {
       capture[input.dataset.capture] = input.value
+      updateSunMarker()
+      queueDraw()
       solarIssue = ''
       solarResult = undefined
       refreshStatus()
@@ -936,6 +988,12 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
 
   root.addEventListener('change',event => {
     const input = event.target
+    if (input.id === 'photo-show-sun') {
+      showSun = input.checked
+      refreshStatus()
+      queueDraw()
+      return
+    }
     if (input.id === 'photo-show-sun-paths') {
       showPaths = input.checked
       refreshStatus()
@@ -1282,6 +1340,10 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     show(nextLanguage,nextZones,environment) {
       const {location} = environment
       const nextPaths = pathsFor(environment)
+      const nextSun = currentSun(environment)
+      const sunChanged = liveSun?.azimuth?.toFixed(1) !== nextSun?.azimuth?.toFixed(1) ||
+        liveSun?.elevation?.toFixed(1) !== nextSun?.elevation?.toFixed(1)
+      if (sunChanged) liveSun = nextSun
       for (const key of ['latitude','longitude']) {
         if (capture[key] === '' && Number.isFinite(location?.[key])) capture[key] = String(location[key])
       }
@@ -1292,7 +1354,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       zones = nextZones
       zonesKey = key
       paths = nextPaths
+      updateSunMarker()
       if (changed) render()
+      else if (sunChanged && !fromCapture && showSun) queueDraw()
     },
     hide() {root.hidden = true},
   }

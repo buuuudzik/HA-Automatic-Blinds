@@ -2,6 +2,8 @@ export const DEFAULT_SHADE_DELAY = 15
 export const DEFAULT_TRAVEL_SECONDS = 30
 export const DEFAULT_SCENE_LIMIT = 4
 
+export const shadeDelayMinutes = (zone,settings) => zone.shadeDelayMinutes ?? settings.shadeDelayMinutes ?? DEFAULT_SHADE_DELAY
+
 export const bedroomDistance = zone => zone.isBedroom ? 0 : zone.bedroomDistance ?? 1
 
 export function sceneGroups(entries,scene,settings) {

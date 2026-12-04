@@ -24,6 +24,11 @@ export function sunPosition(latitude, longitude, time) {
   }
 }
 
+export function currentSun({sun,location}) {
+  if ([sun?.azimuth,sun?.elevation].every(Number.isFinite)) return sun
+  if (location) return sunPosition(location.latitude,location.longitude,Date.now())
+}
+
 function dateKeyFor(timeZone) {
   const format = new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'})
   return time => format.format(time)

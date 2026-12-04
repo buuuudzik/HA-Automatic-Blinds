@@ -156,6 +156,9 @@ test('ingress saves configuration without changing control state and pauses on i
   const panel = await fetch(base)
   assert.equal(panel.status,200)
   assert.match(await panel.text(),/Automatic Blinds/)
+  const marker = await fetch(base + '/sun-marker.js')
+  assert.equal(marker.status,200)
+  await marker.text()
   const rejected = await fetch(base + '/api/config',{method:'POST',body:'{}'})
   assert.equal(rejected.status,400)
   const imported = await fetch(base + '/api/config',{
@@ -280,6 +283,56 @@ test('day batches wait for the slowest blind and shading waits separately per zo
   await restarted.evaluate()
   assert.equal(targets().filter(id => id.startsWith('cover.far')).length,4)
   assert.equal(targets().filter(id => id.startsWith('cover.middle')).length,2)
+})
+
+test('direct day shading replaces opening only when shading is due immediately',async t => {
+  for (const [label,options,expected] of [
+    ['zero zone delay',{},5],
+    ['zero global delay',{zoneDelay:undefined,globalDelay:0},5],
+    ['positive zone override',{zoneDelay:1,globalDelay:0},100],
+    ['option disabled',{enabled:false},100],
+    ['sun too low',{elevation:3},100],
+    ['solar correction outside its quarter hour',{offset:60_000},100],
+    ['shade locked',{shadeLocked:true},100],
+  ]) {
+    await t.test(label,async t => {
+      const {runtime,calls,snapshot,sceneChange,setTime} = fixture(t)
+      const input = structuredClone(config)
+      const {enabled = true,zoneDelay,globalDelay,elevation,offset = 0,shadeLocked} =
+        {zoneDelay:0,...options}
+      Object.assign(input.settings,{shadeDirectlyOnDay:enabled,shadeDelayMinutes:globalDelay})
+      input.zones[0].shadeDelayMinutes = zoneDelay
+      setTime(at + offset)
+      snapshot({scene:'off',position:0,elevation})
+      await runtime.import(input)
+      await runtime.arm(true)
+      if (shadeLocked) await runtime.changeLock({zoneId:'living-room',feature:'shade',enabled:false})
+      sceneChange('off','on')
+      await runtime.evaluate()
+      assert.deepEqual(calls.map(call => call.service_data?.position),[expected])
+    })
+  }
+})
+
+test('a queued day group respects shading locks changed while the earlier group moves',async t => {
+  const {runtime,calls,snapshot,sceneChange,setTime} = fixture(t)
+  const input = structuredClone(config)
+  Object.assign(input.settings,{shadeDirectlyOnDay:true,shadeDelayMinutes:0,sceneMaxConcurrent:1})
+  const near = input.zones[0]
+  const farCover = 'cover.far'
+  input.zones.push({...near,id:'far',bedroomDistance:2,
+    blinds:[{...near.blinds[0],entityId:farCover,travelSeconds:5}]})
+  snapshot({scene:'off',position:0,extra:[state(farCover,'closed',{current_position:0})]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  sceneChange('off','on')
+  await runtime.evaluate()
+  assert.deepEqual(calls.map(call => [call.target.entity_id,call.service_data?.position]),[[farCover,5]])
+
+  await runtime.changeLock({zoneId:'living-room',feature:'shade',enabled:false})
+  setTime(at + 5_000)
+  await runtime.evaluate()
+  assert.deepEqual(calls.map(call => [call.target.entity_id,call.service_data?.position]),[[farCover,5],[cover,100]])
 })
 
 test('night scene starts with the bedroom and automatically releases the next group',async t => {

@@ -45,6 +45,7 @@ export type BlindsEntities = {
 export type BlindsSettings = {
   sceneGrouping?: "limited" | "bedroom" | "all";
   sceneMaxConcurrent?: number;
+  shadeDirectlyOnDay?: boolean;
   shadeDelayMinutes?: number;
   logging?: boolean; // loguje decyzje skryptu (można nadpisać w strefie)
   // true: korekta słońcem tylko o :00, :15, :30, :45 (domyślnie true); false: co minutę

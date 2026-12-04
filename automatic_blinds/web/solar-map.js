@@ -2,7 +2,8 @@ import {
   AZIMUTH_STEP, BANDS, CELLS, ELEVATION_STEP, EMPTY_MASK, MAX_IMAGE_LENGTH, SEGMENTS,
   combineWindows, continuousSolarRange, normalizeAzimuth, solarCell,
 } from './solar-grid.js'
-import {localSolarTime,PATH_COLORS,pathsFor,solarDayPath,solarTimestamp,sunPosition} from './sun-paths.js'
+import {currentSun,localSolarTime,PATH_COLORS,pathsFor,solarDayPath,solarTimestamp,sunPosition} from './sun-paths.js'
+import {drawSunFlare} from './sun-marker.js'
 
 const SIZE = 660
 const CENTER = SIZE / 2
@@ -177,44 +178,8 @@ function drawPath(g,path,width) {
 
 function drawSun(g,sun,compact = false) {
   if (!Number.isFinite(sun?.azimuth) || !Number.isFinite(sun?.elevation) || sun.elevation > 90) return
-  const belowHorizon = sun.elevation < 0
-  const scale = compact ? 2 : 1
-  const [x,y] = point(sun.azimuth,Math.max(sun.elevation,compact ? 5 : 0))
-  g.save()
-  g.translate(x,y)
-  g.scale(scale,scale)
-  g.beginPath()
-  g.arc(0,0,20,0,Math.PI * 2)
-  g.fillStyle = '#142322'
-  g.fill()
-  g.strokeStyle = '#fff'
-  g.lineWidth = 1.5
-  g.stroke()
-  g.beginPath()
-  g.arc(0,0,7,0,Math.PI * 2)
-  g.strokeStyle = '#ffe46a'
-  g.lineWidth = 2.5
-  if (belowHorizon) g.setLineDash([4,3])
-  else {
-    g.fillStyle = '#ffe46a'
-    g.fill()
-  }
-  g.stroke()
-  if (!belowHorizon) {
-    g.beginPath()
-    for (let angle = 0; angle < 360; angle += 45) {
-      const cos = Math.cos(angle * RAD), sin = Math.sin(angle * RAD)
-      g.moveTo(12 * cos,12 * sin)
-      g.lineTo(16 * cos,16 * sin)
-    }
-    g.stroke()
-  }
-  g.restore()
-}
-
-function currentSun({sun,location}) {
-  if ([sun?.azimuth,sun?.elevation].every(Number.isFinite)) return sun
-  if (location) return sunPosition(location.latitude,location.longitude,Date.now())
+  const position = point(sun.azimuth,Math.max(sun.elevation,compact ? 5 : 0))
+  drawSunFlare(g,...position,compact ? 63 : 33,sun.elevation < 0)
 }
 
 function drawCompass(g,color,compact = false) {

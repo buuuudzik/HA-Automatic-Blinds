@@ -1,3 +1,4 @@
+import { shadeDelayMinutes } from "../scene-movement.mjs";
 import { solarCell, windowLevel } from "../web/solar-grid.js";
 import type {
   BlindCommand,
@@ -204,10 +205,10 @@ export class AutomaticBlinds {
     return this.config.settings?.sunCorrectionOnlyAtQuarterHours ?? true;
   }
 
-  private isSunCorrectionTime(): boolean {
+  private isSunCorrectionTime(at = this.now()): boolean {
     if (!this.quarterHoursOnly()) return true;
     return (
-      parseTimeToMinutes(this.time(this.now()))! % SUN_CORRECTION_STEP_MINUTES === 0
+      parseTimeToMinutes(this.time(at))! % SUN_CORRECTION_STEP_MINUTES === 0
     );
   }
 
@@ -289,6 +290,19 @@ export class AutomaticBlinds {
     });
   }
 
+  directDayShade(zone: BlindsZone, index: number, sceneStartedAt: number) {
+    const {settings} = this.config;
+    if (!settings.shadeDirectlyOnDay || shadeDelayMinutes(zone, settings) !== 0 ||
+        this.getSunGate(sceneStartedAt) || this.lockGate(this.locks.zones?.[index],"Zone","shade")) return;
+    const decision = this.shadeDecision(zone);
+    if (decision.shade) return { target: STRIPES_SHADE_CLOSEDNESS, reason: decision.reason };
+  }
+
+  supportsDirectShade(blind: BlindConfig): boolean {
+    const features = this.inputs.getEntityAttribute(blind.entityId, "supported_features");
+    return Boolean(blind.hasDayNightStripes && (typeof features !== "number" || (features & 4)));
+  }
+
   /** Zmiana sceny: wszystkie rolety są ustawiane wprost (dzień = otwarte, noc = zamknięte) */
   private applyScene(scene: Scene): Command[] {
     const globalGate = !this.isEnabled()
@@ -322,6 +336,7 @@ export class AutomaticBlinds {
         return;
       }
 
+      const directShade = scene === "day" && !zone.isBedroom ? this.directDayShade(zone,index,now) : undefined;
       zone.blinds.forEach((blind) => {
         const position = this.getPosition(blind);
         // Sypialnia nie otwiera się automatycznie w dzień
@@ -341,16 +356,19 @@ export class AutomaticBlinds {
           zoneSummary.blinds.push(this.nightBlind(blind,now,"Night scene: target is fully closed",false).summary);
           return;
         }
-        commands.push(this.positionCommand(blind, closedness));
+        const shade = directShade && this.supportsDirectShade(blind) ? directShade : undefined;
+        const target = shade?.target ?? closedness;
+        commands.push(this.positionCommand(blind, target));
         zoneSummary.blinds.push({
           name: blind.name,
           entityId: blind.entityId,
           status: "command",
           position,
-          target: closedness,
+          target,
           reason:
+            (shade ? `Day scene: direct shading · ${shade.reason}` :
             `scene changed to ${scene === "day" ? "day" : "night"} - ` +
-            `${scene === "day" ? "opening" : "closing"}` +
+            `${scene === "day" ? "opening" : "closing"}`) +
             (lockUntil !== undefined
               ? ` (overriding manual change, locked until ${this.time(lockUntil)})`
               : ""),
@@ -383,7 +401,7 @@ export class AutomaticBlinds {
   }
 
   /** Powód, dla którego korekta słońcem nie może teraz zmieniać rolet (undefined = może) */
-  private getSunGate(): Gate | undefined {
+  private getSunGate(at = this.now()): Gate | undefined {
     const { entities } = this.config;
     if (!this.isEnabled()) {
       return { result: "disabled", reason: "automation disabled" };
@@ -397,7 +415,7 @@ export class AutomaticBlinds {
 
     const lock = this.lockGate(this.locks.global,"Global","shade");
     if (lock) return lock;
-    if (!this.isSunCorrectionTime()) {
+    if (!this.isSunCorrectionTime(at)) {
       return {
         result: "waiting for quarter hour",
         reason: "solar correction only at :00, :15, :30, :45",
