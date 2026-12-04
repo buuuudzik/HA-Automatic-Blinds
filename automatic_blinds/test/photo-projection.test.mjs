@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {cameraBearing,cameraFrame,convertSky,legacyElevation,domeBearing,domePoint,radialModel,renderDome,skyRay,skySource,sourceProjection,validateElevation} from '../web/photo-projection.js'
+import {cameraBearing,cameraFrame,convertSky,legacyElevation,domeBearing,domePoint,radialModel,renderDome,skyRay,skySource,sourceProjection,turnCameraQuarter,validateElevation} from '../web/photo-projection.js'
 
 const settings = {format:'fisheye',lens:'equidistant',diameter:1,centerX:.5,centerY:.5,
   fov:180,tilt:0,roll:0,azimuth:0,mirrored:false}
@@ -30,6 +30,11 @@ test('camera frame maps a marked eastern landmark, centers zenith and can level 
     const tilted = cameraFrame(model,200,200,{...settings,tilt:45,tiltDirection:direction})
     pointNear(model.pixel(tilted.up),expected)
   }
+  assert.deepEqual(turnCameraQuarter(0,0,'up'),{tilt:90,tiltDirection:180})
+  assert.deepEqual(turnCameraQuarter(0,0,'right'),{tilt:90,tiltDirection:270})
+  let pose = {tilt:37.5,tiltDirection:26.3}
+  for (let i = 0; i < 4; i++) pose = turnCameraQuarter(pose.tilt,pose.tiltDirection,'right')
+  pointNear([pose.tilt,pose.tiltDirection],[37.5,26.3])
   assert.throws(() => cameraFrame(model,200,200,{...settings,horizon:[{x:.5,y:.5},{x:.5,y:.5}]}),/photoInvalidLevel/)
 })
 

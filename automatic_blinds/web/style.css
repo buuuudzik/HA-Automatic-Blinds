@@ -239,5 +239,8 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 .photo-viewer-arrows button { min-width: 2rem; min-height: 2rem; padding: .2rem .55rem; }
 #photo-viewer-direction { font-variant-numeric: tabular-nums; }
 
-#photo-crop { cursor: move; touch-action: none; }
+#photo-crop { touch-action: none; }
+#photo-crop.crop-free { cursor: move; }
 #photo-source.picking-north { cursor: crosshair; }
+
+#photo-pose-model { display: block; width: min(100%,360px); height: auto; margin-block: .5rem; background: #192728; border-radius: 8px; }

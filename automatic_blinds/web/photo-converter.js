@@ -1,5 +1,5 @@
 import {cameraBearing,convertSky,domeBearing,domePoint,legacyElevation,renderDome,skyRay,skySource,
-  sourceProjection,validateElevation} from './photo-projection.js'
+  sourceProjection,turnCameraQuarter,validateElevation} from './photo-projection.js'
 import {sunPosition} from './sun-paths.js'
 import {MAX_IMAGE_LENGTH} from './solar-grid.js'
 
@@ -76,7 +76,7 @@ function paintGuides(ctx,grid,showDirections = true) {
 }
 
 export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
-  let original, crop, appliedCrop, cropDrag
+  let original, crop, appliedCrop, cropDrag, cropFree = false
   let bearingValid = false
   let source, filename = '', request = 0, pending, clean, coverage = 0
   let settings = {...defaults}, storedCalibration = emptyCalibration, issue = '', pickingNorth = false
@@ -88,13 +88,15 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   const viewMoves = {left:[-5,0],right:[5,0],up:[0,5],down:[0,-5]}
   const zenithView = {yaw:180,pitch:90,fov:180}
   let look = {...zenithView}, viewerPick = '', drag
+  let measuredAzimuth = ''
 
   const option = (value,label,selected) => `<option value="${escape(value)}" ${selected ? 'selected' : ''}>${escape(label)}</option>`
   const field = (label,content) => `<label class="editor-field">${escape(t(label))}${content}</label>`
   const button = (action,label,symbol) => `<button type="button" data-photo="${action}">${icon(symbol)}${escape(t(label))}</button>`
   const photos = () => zones.find(zone => String(zone.id) === zoneId)?.solarMap?.windows ?? []
+  const sliderValue = key => Number(Number(settings[key]).toFixed(2))
   const slider = (key,label,min,max,step = 1) => field(label,
-    `<span class="photo-slider"><input data-setting="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${settings[key]}"><output data-value="${key}">${settings[key]}</output></span>`)
+    `<span class="photo-slider"><input data-setting="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${settings[key]}"><output data-value="${key}">${sliderValue(key)}</output></span>`)
   const select = (key,label,options) => field(label,`<select data-setting="${key}">${options.map(([value,name]) =>
     option(value,t(name),String(settings[key]) === String(value))).join('')}</select>`)
   const toggle = (key,label) => `<label class="editor-check"><input type="checkbox" data-setting="${key}" ${settings[key] ? 'checked' : ''}>${escape(t(label))}</label>`
@@ -103,6 +105,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     `<input data-capture="${key}" type="${type}" ${attributes} value="${escape(capture[key])}">`
 
   function render() {
+    const bearingOpen = root.querySelector('#photo-measured-bearing')?.open
     const poseOpen = root.querySelector('#photo-camera-pose')?.open
     const solarOpen = root.querySelector('#photo-sun-calibration')?.open
     const focus = root.contains(document.activeElement) ? document.activeElement?.dataset.setting : undefined
@@ -123,11 +126,13 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       ${crop ? `
         <section class="photo-view">
           <h3>${escape(t('photoCropOpen'))}</h3>
-          <p class="muted">${escape(t('photoCropHint'))}</p>
+          <p class="muted">${escape(t(cropFree ? 'photoCropHint' : 'photoCropLockedHint'))}</p>
           <div class="photo-canvas-wrap"><canvas id="photo-crop" width="${SIZE}" height="${SIZE}" aria-label="${escape(t('photoCropOpen'))}"></canvas></div>
+          <label class="editor-check"><input id="photo-crop-free" type="checkbox" ${cropFree ? 'checked' : ''}>${escape(t('photoCropFree'))}</label>
           <div class="editor-grid">
-            ${[['x','photoCropX',original.width],['y','photoCropY',original.height],['radius','photoCropRadius',Math.min(original.width,original.height)/2]]
-              .map(([key,label,max]) => field(label,`<input type="range" min="${key === 'radius' ? 8 : 0}" max="${max}" step="1" data-crop="${key}">`)).join('')}
+            ${field('photoCropRadius',`<input type="range" min="8" step="1" data-crop="radius">`)}
+            ${cropFree ? [['left','photoCropLeft'],['top','photoCropTop']].map(([key,label]) =>
+              field(label,`<input type="range" min="0" step="1" data-crop="${key}">`)).join('') : ''}
           </div>
           <div class="photo-picks">
             ${button('crop-apply','photoCropApply','overview')}
@@ -145,10 +150,17 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
           ${settings.format === 'fisheye' ? `
             <details id="photo-camera-pose" ${poseOpen ? 'open' : ''}>
               <summary>${escape(t('photoCameraPose'))}</summary>
+              <canvas id="photo-pose-model" width="360" height="210" aria-label="${escape(t('photoPoseModel'))}"></canvas>
+              <p class="muted">${escape(t('photoPoseModel'))}</p>
+              <div class="photo-viewer-arrows" role="group" aria-label="${escape(t('photoPoseTurns'))}">
+                ${[['left','←','photoLookLeft'],['up','↑','photoLookUp'],['down','↓','photoLookDown'],['right','→','photoLookRight']]
+                  .map(([direction,arrow,label]) => `<button type="button" data-photo="pose-${direction}"
+                    title="${escape(t(label))} 90°" aria-label="${escape(t(label))} 90°">${arrow} 90°</button>`).join('')}
+              </div>
               <p class="muted">${escape(t('photoPoseHint'))}</p>
               <div class="editor-grid">
-                ${slider('tilt','photoCameraTilt',0,180)}
-                ${slider('tiltDirection','photoTiltDirection',0,360)}
+                ${slider('tilt','photoCameraTilt',0,180,'any')}
+                ${slider('tiltDirection','photoTiltDirection',0,360,'any')}
               </div>
               ${button('reset-pose','photoResetPose','history')}
             </details>` : ''}
@@ -175,9 +187,14 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
                 .map(([direction,arrow,label]) => `<button type="button" data-photo="viewer-${direction}"
                   aria-label="${escape(t(label))}">${arrow}</button>`).join('')}
             </div>
-            <p class="muted" id="photo-viewer-hint">${escape(t({north:'photoNorthClickHint',sun:'photoSunClickHint'}[viewerPick] ?? 'photoViewerHint'))}</p>
+            <p class="muted" id="photo-viewer-hint">${escape(t({north:'photoNorthClickHint',sun:'photoSunClickHint',bearing:'photoBearingClickHint'}[viewerPick] ?? 'photoViewerHint'))}</p>
             <output class="muted" id="photo-viewer-direction"></output>
             <p class="muted" id="photo-viewer-compass"></p>
+            <details id="photo-measured-bearing" ${bearingOpen || viewerPick === 'bearing' ? 'open' : ''}>
+              <summary>${escape(t('photoMeasuredBearing'))}</summary>
+              ${field('photoMeasuredAzimuth',`<input id="photo-measured-azimuth" type="text" inputmode="decimal" value="${escape(measuredAzimuth)}" placeholder="0–360">`)}
+              <button type="button" data-photo="viewer-mark-bearing" aria-pressed="${viewerPick === 'bearing'}">${icon('compass')}${escape(t('photoMarkReference'))}</button>
+            </details>
             <details id="photo-sun-calibration" ${solarOpen || viewerPick === 'sun' ? 'open' : ''}>
               <summary>${escape(t('photoSunCalibration'))}</summary>
               <div class="editor-grid">
@@ -256,7 +273,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     message.textContent = issue ? t(issue) : ''
     const notice = root.querySelector('#photo-flash')
     notice.hidden = !flash
-    notice.textContent = flash ? t(flash) : ''
+    notice.textContent = flash ? t(flash).replace('{azimuth}',new Intl.NumberFormat(language,{maximumFractionDigits:20}).format(settings.azimuth)) : ''
     root.querySelector('#photo-coverage').textContent = source && clean ?
       t('photoCoverage').replace('{percent}',Math.round(coverage * 100)) : ''
     root.querySelector('[data-photo="apply"]').disabled = Boolean(crop) || !source || !clean || !settings.reference || !bearingValid || !zoneId || Boolean(issue)
@@ -270,8 +287,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
 
   function setCrop(next) {
     const radius = limit(Math.round(next.radius),8,Math.floor(Math.min(original.width,original.height)/2))
-    crop = {radius,x:limit(Math.round(next.x),radius,original.width-radius),
-      y:limit(Math.round(next.y),radius,original.height-radius)}
+    crop = cropFree ? {radius,x:limit(Math.round(next.x),radius,original.width-radius),
+      y:limit(Math.round(next.y),radius,original.height-radius)} : {radius,x:radius,y:radius}
   }
 
   function drawCrop() {
@@ -294,12 +311,23 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     ctx.lineWidth = 2
     ctx.stroke(circle)
     ctx.fillStyle = '#7ce4ff'
-    for (const [hx,hy] of [[x,y],[x-radius,y],[x+radius,y],[x,y-radius],[x,y+radius]]) {
+    const handles = [[x+radius,y],[x,y+radius]]
+    if (cropFree) handles.push([x,y],[x-radius,y],[x,y-radius])
+    for (const [hx,hy] of handles) {
       ctx.beginPath()
       ctx.arc(hx,hy,4,0,2*Math.PI)
       ctx.fill()
     }
-    for (const input of root.querySelectorAll('[data-crop]')) input.value = crop[input.dataset.crop]
+    const left = crop.x-crop.radius, top = crop.y-crop.radius
+    const values = {left,top,radius:crop.radius}
+    const max = {left:original.width-2*crop.radius,top:original.height-2*crop.radius,
+      radius:Math.floor(Math.min(original.width-left,original.height-top)/2)}
+    for (const input of root.querySelectorAll('[data-crop]')) {
+      const key = input.dataset.crop
+      input.max = max[key]
+      input.value = values[key]
+    }
+    node.classList.toggle('crop-free',cropFree)
   }
 
   function cropPoint(event) {
@@ -497,6 +525,14 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     }
     solarIssue = ''
     let target = 0
+    if (mode === 'bearing') {
+      target = parseMeasuredAzimuth()
+      if (target === undefined) {
+        issue = 'photoBadMeasuredAzimuth'
+        refreshStatus()
+        return
+      }
+    }
     solarResult = undefined
     if (mode === 'sun') {
       const {time,offset,latitude,longitude} = capture
@@ -523,9 +559,69 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     viewerPick = ''
     pickingNorth = false
     issue = ''
-    flash = mode === 'sun' ? '' : 'photoNorthMarked'
+    flash = {north:'photoNorthMarked',bearing:'photoMeasuredBearingSet'}[mode] ?? ''
     render()
     root.querySelector('#photo-viewer')?.focus({preventScroll:true})
+  }
+
+  function drawPoseModel() {
+    const node = root.querySelector('#photo-pose-model')
+    if (!node) return
+    const ctx = node.getContext('2d')
+    ctx.clearRect(0,0,node.width,node.height)
+    if (!sky || !node.closest('details').open) return
+    const project = (east,north,up) => [180+102*(.866*east-.5*north),151-82*up+32*(.5*east+.866*north)]
+    const position = (azimuth,elevation) => {
+      const az = azimuth*Math.PI/180, el = elevation*Math.PI/180
+      return project(Math.sin(az)*Math.cos(el),Math.cos(az)*Math.cos(el),Math.sin(el))
+    }
+    const cells = []
+    const color = new Uint8ClampedArray(4)
+    for (let az = 0; az < 360; az += 12) {
+      for (let el = 0; el < 90; el += 9) {
+        const sample = sky.pixel(az+6,el+4.5)
+        if (sample) sky.sample(sample,color,0)
+        cells.push({
+          depth:Math.cos((az+6-30)*Math.PI/180)*Math.cos((el+4.5)*Math.PI/180),
+          vertices:[position(az,el),position(az+12,el),position(az+12,el+9),position(az,el+9)],
+          fill:sample ? `rgba(${color[0]},${color[1]},${color[2]},.74)` : '#203638',
+          stroke:sample ? '#7ce4ff80' : '#688385',
+        })
+      }
+    }
+    for (const {vertices,fill,stroke} of cells.sort((a,b) => a.depth-b.depth)) {
+      ctx.beginPath()
+      vertices.forEach(([x,y],index) => index ? ctx.lineTo(x,y) : ctx.moveTo(x,y))
+      ctx.closePath()
+      ctx.fillStyle = fill
+      ctx.fill()
+      ctx.strokeStyle = stroke
+      ctx.stroke()
+    }
+    // Project the camera's optical axis into the same world frame as the dome.
+    const {east,north,up} = sky.frame
+    const [x,y] = project(east[2],north[2],up[2])
+    ctx.save()
+    ctx.translate(180,151)
+    const length = Math.hypot(x-180,y-151)
+    ctx.rotate(Math.atan2(y-151,x-180))
+    ctx.strokeStyle = '#7ce4ff'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(11,0)
+    ctx.lineTo(length,0)
+    ctx.stroke()
+    ctx.fillStyle = '#101d20'
+    ctx.strokeStyle = '#d7e8e8'
+    ctx.beginPath()
+    ctx.roundRect(-14,-9,24,18,4)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#7ce4ff'
+    ctx.beginPath()
+    ctx.ellipse(10,0,5,8,0,0,2*Math.PI)
+    ctx.fill()
+    ctx.restore()
   }
 
   function draw() {
@@ -548,6 +644,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       clean = canvas(SIZE)
       clean.getContext('2d').putImageData(new ImageData(result.data,SIZE,SIZE),0,0)
       drawSource(projection,sky.frame)
+      drawPoseModel()
       if (outputMode === 'circle') {
         const ctx = root.querySelector('#photo-output').getContext('2d')
         ctx.clearRect(0,0,SIZE,SIZE)
@@ -560,6 +657,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       else if (['photoBadTable','photoBadRadial','photoInvalidBearing','photoInvalidLevel','photoPoseInvalidNorth'].includes(issue)) issue = ''
     } catch (error) {
       issue = error.message
+      sky = undefined
+      drawPoseModel()
       drawSource()
       for (const id of ['#photo-output','#photo-viewer']) {
         const output = root.querySelector(id)
@@ -599,6 +698,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       lookReady = false
       solarResult = undefined
       capture.time = ''
+      measuredAzimuth = ''
       solarIssue = ''
       viewerPick = ''
       issue = ''
@@ -670,10 +770,26 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     if (!result) {issue = 'photoCannotApply';refreshStatus()}
   }
 
+  function parseMeasuredAzimuth() {
+    const value = measuredAzimuth.trim()
+    if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)) return
+    const azimuth = Number(value.replace(',','.'))
+    if (azimuth <= 360) return azimuth === 360 ? 0 : azimuth
+  }
+
   root.addEventListener('input',event => {
     const input = event.target
+    if (input.id === 'photo-measured-azimuth') {
+      measuredAzimuth = input.value
+      if (issue === 'photoBadMeasuredAzimuth') issue = ''
+      refreshStatus()
+      return
+    }
     if (input.dataset.crop) {
-      setCrop({...crop,[input.dataset.crop]:Number(input.value)})
+      const value = Number(input.value)
+      const key = input.dataset.crop
+      if (key === 'radius') setCrop({radius:value,x:crop.x+value-crop.radius,y:crop.y+value-crop.radius})
+      else setCrop({...crop,[key === 'left' ? 'x' : 'y']:value+crop.radius})
       drawCrop()
       return
     }
@@ -693,13 +809,18 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     settings[key] = input.type === 'checkbox' ? input.checked :
       ['range','number'].includes(input.type) ? Number(input.value) : input.value
     const value = root.querySelector(`[data-value="${key}"]`)
-    if (value) value.textContent = settings[key]
+    if (value) value.textContent = sliderValue(key)
     queueDraw()
   })
 
   root.addEventListener('change',event => {
     const input = event.target
-    if (input.id === 'photo-file') {
+    if (input.id === 'photo-crop-free') {
+      cropFree = input.checked
+      setCrop(crop)
+      render()
+      root.querySelector('#photo-crop-free')?.focus({preventScroll:true})
+    } else if (input.id === 'photo-file') {
       const [file] = input.files
       input.value = ''
       void load(file)
@@ -727,12 +848,24 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     }
   })
 
+  root.addEventListener('toggle',event => {
+    if (event.target.id === 'photo-camera-pose' && event.target.open) drawPoseModel()
+  },true)
+
   root.addEventListener('pointerdown',event => {
     if (event.target.id === 'photo-crop' && crop && event.button === 0) {
       const point = cropPoint(event)
       const distance = Math.hypot(point.x-crop.x,point.y-crop.y)
       const tolerance = 10 / sourceBox(original).scale
       const resize = Math.abs(distance-crop.radius) <= tolerance && distance > crop.radius/2
+      if (!cropFree) {
+        const right = Math.hypot(point.x-crop.x-crop.radius,point.y-crop.y)
+        const bottom = Math.hypot(point.x-crop.x,point.y-crop.y-crop.radius)
+        if (Math.min(right,bottom) > tolerance) return
+        cropDrag = {id:event.pointerId,point,initial:crop,axis:right <= bottom ? 'x' : 'y'}
+        event.target.setPointerCapture(event.pointerId)
+        return
+      }
       if (!resize && distance > crop.radius) setCrop({...crop,...point})
       cropDrag = {id:event.pointerId,point,initial:crop,resize}
       event.target.setPointerCapture(event.pointerId)
@@ -746,8 +879,14 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
 
   root.addEventListener('pointermove',event => {
     if (cropDrag?.id === event.pointerId) {
-      const {x,y} = cropPoint(event)
-      const {initial,point,resize} = cropDrag
+      const cursor = cropPoint(event)
+      const {initial,point,resize,axis} = cropDrag
+      if (axis) {
+        setCrop({...initial,radius:initial.radius+(cursor[axis]-point[axis])/2})
+        drawCrop()
+        return
+      }
+      const {x,y} = cursor
       const radius = Math.hypot(x-initial.x,y-initial.y)
       const maxRadius = Math.min(initial.x,initial.y,original.width-initial.x,original.height-initial.y)
       setCrop(resize ? {...initial,radius:Math.min(radius,maxRadius)} :
@@ -810,10 +949,11 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     if (!action) return
     flash = ''
     if (action === 'crop-open') {
+      cropFree = Boolean(appliedCrop && (appliedCrop.x !== appliedCrop.radius || appliedCrop.y !== appliedCrop.radius))
       setCrop(appliedCrop ?? {x:settings.centerX*original.width,y:settings.centerY*original.height,
         radius:settings.diameter*Math.min(original.width,original.height)/2})
       render()
-      root.querySelector('[data-crop="x"]').focus({preventScroll:true})
+      root.querySelector('[data-crop="radius"]').focus({preventScroll:true})
       return
     }
     if (action === 'crop-apply') return finishCrop(crop)
@@ -834,8 +974,14 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       root.querySelector(outputMode === 'viewer' ? '#photo-viewer' : '[data-photo="output-circle"]')?.focus({preventScroll:true})
       return
     }
-    if (action === 'viewer-mark-north' || action === 'viewer-mark-sun') {
+    if (['viewer-mark-north','viewer-mark-sun','viewer-mark-bearing'].includes(action)) {
       const mode = action.slice(12)
+      if (mode === 'bearing' && viewerPick !== mode && parseMeasuredAzimuth() === undefined) {
+        issue = 'photoBadMeasuredAzimuth'
+        refreshStatus()
+        root.querySelector('#photo-measured-azimuth')?.focus()
+        return
+      }
       viewerPick = viewerPick === mode ? '' : mode
       pickingNorth = false
       issue = ''
@@ -873,6 +1019,13 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       }
       render()
       root.querySelector('[data-photo="source-mark-north"]')?.focus({preventScroll:true})
+      return
+    }
+    if (action.startsWith('pose-') && Object.hasOwn(viewMoves,action.slice(5))) {
+      Object.assign(settings,turnCameraQuarter(settings.tilt,settings.tiltDirection,action.slice(5)))
+      solarResult = undefined
+      render()
+      root.querySelector(`[data-photo="${action}"]`)?.focus({preventScroll:true})
       return
     }
     if (action === 'reset-pose') {

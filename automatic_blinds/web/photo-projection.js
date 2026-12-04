@@ -144,14 +144,30 @@ export function sourceProjection(width,height,settings) {
   }
 }
 
+function cameraUp(tilt,direction) {
+  const angle = tilt * RAD
+  const bearing = direction * RAD
+  return [Math.sin(bearing) * Math.sin(angle),Math.cos(bearing) * Math.sin(angle),Math.cos(angle)]
+}
+
+// The zenith is stored in camera coordinates, so a physical camera turn uses the inverse rotation.
+export function turnCameraQuarter(tilt,direction,turn) {
+  const [x,y,z] = cameraUp(tilt,direction)
+  const [right,top,forward] = {up:[x,-z,y],down:[x,z,-y],left:[z,y,-x],right:[-z,y,x]}[turn]
+  const nextTilt = Math.atan2(Math.hypot(right,top),forward) / RAD
+  const nextDirection = Math.atan2(right,top) / RAD
+  return {
+    tilt: Math.round(nextTilt * 1e8) / 1e8,
+    tiltDirection: Math.hypot(right,top) < 1e-10 ? direction : (Math.round(nextDirection * 1e8) / 1e8 + 360) % 360,
+  }
+}
+
 export function cameraFrame(projection,width,height,settings) {
   const {format,tilt,roll,tiltDirection,azimuth,reference,zenith,horizon,mirrored} = settings
   const pointRay = point => point && projection.ray(point.x * width,point.y * height)
-  const angle = tilt * RAD
   const rollAngle = roll * RAD
-  const tiltAngle = tiltDirection === undefined ? rollAngle : tiltDirection * RAD
   const assumedUp = format === 'panorama' ? [Math.sin(rollAngle),Math.cos(rollAngle),0] :
-    [Math.sin(tiltAngle) * Math.sin(angle),Math.cos(tiltAngle) * Math.sin(angle),Math.cos(angle)]
+    cameraUp(tilt,tiltDirection ?? roll)
   const horizonRays = horizon?.map(pointRay)
   let levelUp
   if (horizonRays?.length === 2 && horizonRays.every(Boolean)) {
