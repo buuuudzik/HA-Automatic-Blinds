@@ -1,5 +1,7 @@
 import {normalizeAzimuth} from './solar-grid.js'
 
+export const PATH_COLORS = {minPath:'#52c8ff',maxPath:'#ed84ff',todayPath:'#88ff91'}
+
 const DAY = 86_400_000
 const RAD = Math.PI / 180
 const {sin, cos, tan, asin, atan2} = Math
@@ -54,4 +56,19 @@ export function calculateSunPaths({latitude,longitude}, timeZone, now = Date.now
     {key:'maxPath', date:dayKey(max.time), points:sample(max.time,dayKey(max.time))},
     {key:'todayPath', date, points:sample(localDate,date)},
   ]
+}
+
+const noPaths = []
+let cachedPaths
+let cachedPathsKey
+export function pathsFor(environment) {
+  if (!environment.location) return noPaths
+  const {location,timeZone} = environment
+  const day = new Intl.DateTimeFormat('en-CA',{timeZone,dateStyle:'short'}).format(Date.now())
+  const key = JSON.stringify([location,timeZone,day])
+  if (key !== cachedPathsKey) {
+    cachedPathsKey = key
+    cachedPaths = calculateSunPaths(location,timeZone)
+  }
+  return cachedPaths
 }

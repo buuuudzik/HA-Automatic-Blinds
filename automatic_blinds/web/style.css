@@ -246,3 +246,6 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 #photo-pose-model { display: block; width: min(100%,360px); height: auto; margin-block: .5rem; background: #192728; border-radius: 8px; }
 #photo-pose-model { cursor: grab; touch-action: none; }
 #photo-pose-model.dragging { cursor: grabbing; }
+
+.photo-cleanup-list { display: grid; gap: .35rem; padding-inline-start: 1.1rem; }
+.photo-cleanup-list span { margin-inline-end: .5rem; }

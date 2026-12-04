@@ -1,6 +1,6 @@
-import {cameraBearing,convertSky,domeBearing,domePoint,legacyElevation,renderDome,skyRay,skySource,
+import {cameraBearing,cleanSkySections,convertSky,domeBearing,domePoint,legacyElevation,renderDome,skyRay,skySource,
   sourceProjection,turnCameraQuarter,validateElevation} from './photo-projection.js'
-import {sunPosition} from './sun-paths.js'
+import {PATH_COLORS,pathsFor,sunPosition} from './sun-paths.js'
 import {MAX_IMAGE_LENGTH} from './solar-grid.js'
 
 const SIZE = 580
@@ -79,7 +79,7 @@ function paintGuides(ctx,grid,showDirections = true) {
 
 export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   let original, crop, appliedCrop, cropDrag, cropFree = false
-  let bearingValid = false
+  let bearingValid = false, paths = [], showPaths = true
   let source, filename = '', request = 0, pending, clean, coverage = 0
   let settings = {...defaults}, storedCalibration = emptyCalibration, issue = '', pickingNorth = false
   let profiles = loadProfiles(), chosen = '', profileName = ''
@@ -93,6 +93,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   const defaultOrbit = {yaw:30,elevation:22}
   let orbit = {...defaultOrbit}, orbitDrag
   let measuredAzimuth = ''
+  const sectionDefaults = {start:'0',end:'90',low:'0',high:'90'}
+  let sections = [], sectionDraft = {...sectionDefaults}, sectionError = ''
 
   const option = (value,label,selected) => `<option value="${escape(value)}" ${selected ? 'selected' : ''}>${escape(label)}</option>`
   const field = (label,content) => `<label class="editor-field">${escape(t(label))}${content}</label>`
@@ -114,6 +116,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   function render() {
     const profile = selectedProfile()
     const canApplyProfile = source && !crop && settings.format === 'fisheye'
+    const cleanupOpen = root.querySelector('#photo-cleanup')?.open
     const bearingOpen = root.querySelector('#photo-measured-bearing')?.open
     const poseOpen = root.querySelector('#photo-camera-pose')?.open
     const solarOpen = root.querySelector('#photo-sun-calibration')?.open
@@ -187,6 +190,13 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
             <canvas id="photo-viewer" width="${VIEW_SIZE}" height="${VIEW_SIZE}" tabindex="0"
               aria-label="${escape(t('photoLookAround'))}" aria-describedby="photo-viewer-hint"></canvas>
           </div>
+          <div class="photo-sun-paths">
+            <label class="editor-check"><input id="photo-show-sun-paths" type="checkbox" ${showPaths ? 'checked' : ''} ${paths.length ? '' : 'disabled'}>${escape(t('photoSunPaths'))}</label>
+            <div class="solar-legend" id="photo-path-legend" ${showPaths && paths.length ? '' : 'hidden'}>
+              ${paths.map(({key,date}) => `<span data-path-key="${key}">${escape(t(key))} <small>${escape(date)}</small></span>`).join('')}
+            </div>
+            <p class="muted" id="photo-path-hint"></p>
+          </div>
           ${outputMode === 'viewer' ? `
             <div class="photo-picks">
               <button type="button" data-photo="viewer-mark-north" aria-pressed="${viewerPick === 'north'}">${icon('compass')}${escape(t('photoMarkNorth'))}</button>
@@ -218,6 +228,26 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
               <p class="muted" id="photo-sun-status" role="status"></p>
             </details>
           ` : ''}
+          <details id="photo-cleanup" ${cleanupOpen ? 'open' : ''}>
+            <summary>${escape(t('photoCleanup'))}</summary>
+            <p class="muted">${escape(t('photoCleanupHint'))}</p>
+            <div class="photo-picks" role="group" aria-label="${escape(t('photoCleanupQuadrants'))}">
+              ${['NE','SE','SW','NW'].map((label,index) => `<button type="button" data-photo="cleanup-quadrant-${index}">${label}</button>`).join('')}
+            </div>
+            <div class="editor-grid">
+              ${[['start','photoCleanupAzStart',360],['end','photoCleanupAzEnd',360],['low','photoCleanupElMin',90],['high','photoCleanupElMax',90]]
+                .map(([key,label,max]) => field(label,`<input type="number" min="0" max="${max}" step="any"
+                  data-cleanup="${key}" value="${escape(sectionDraft[key])}">`)).join('')}
+            </div>
+            <div class="photo-picks">
+              ${button('cleanup-add','photoCleanupAdd','close')}
+              ${sections.length ? button('cleanup-reset','photoCleanupReset','history') : ''}
+            </div>
+            <p class="muted" id="photo-cleanup-error" role="status"></p>
+            ${sections.length ? `<ul class="photo-cleanup-list">${sections.map(({start,end,low,high},index) =>
+              `<li><span>Az ${start}°–${end}° · El ${low}°–${high}°</span>
+                ${button('cleanup-restore-'+index,'photoCleanupRestore','history')}</li>`).join('')}</ul>` : ''}
+          </details>
           <p class="muted" id="photo-coverage"></p>
           ${outputMode === 'circle' ? toggle('guides','photoGuides') : ''}
         </article>
@@ -280,6 +310,10 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     hint.textContent = t(pickingNorth ? 'photoPickNorthSource' : bearingValid ? 'photoNorthConfirmed' : 'photoNorthNeeded')
     root.querySelector('[data-photo="reset-north"]').disabled = !settings.reference && !pickingNorth && !viewerPick
     root.querySelector('#photo-source').classList.toggle('picking-north',pickingNorth)
+    root.querySelector('#photo-path-legend').hidden = !showPaths || !paths.length
+    root.querySelector('#photo-path-hint').textContent = !paths.length ? t('mapNoLocation') :
+      showPaths && !bearingValid ? t('photoProvisionalPaths') : ''
+    root.querySelector('#photo-cleanup-error').textContent = sectionError ? t(sectionError) : ''
     const message = root.querySelector('#photo-issue')
     const sunStatus = root.querySelector('#photo-sun-status')
     if (sunStatus) sunStatus.textContent = solarResult ? t('photoSunAligned')
@@ -489,12 +523,48 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     ctx.restore()
   }
 
+  function paintSunPaths(ctx,project) {
+    if (!showPaths || !paths.length) return
+    const radius = ctx.canvas.width / 2
+    ctx.save()
+    ctx.beginPath()
+    ctx.arc(radius,radius,radius,0,2*Math.PI)
+    ctx.clip()
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    for (const {key,points} of paths) {
+      ctx.beginPath()
+      let tracing = false
+      for (const {azimuth,elevation} of points) {
+        const point = elevation >= 0 && project(azimuth,elevation)
+        if (!point) {
+          tracing = false
+          continue
+        }
+        const [x,y] = point
+        if (tracing) ctx.lineTo(radius*(1+x),radius*(1-y))
+        else ctx.moveTo(radius*(1+x),radius*(1-y))
+        tracing = true
+      }
+      const width = key === 'todayPath' ? 3 : 2
+      ctx.setLineDash(key === 'todayPath' ? [] : [5,4])
+      ctx.strokeStyle = '#142322d9'
+      ctx.lineWidth = width+2
+      ctx.stroke()
+      ctx.strokeStyle = PATH_COLORS[key]
+      ctx.lineWidth = width
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
   function drawViewer() {
     if (!sky || outputMode !== 'viewer' || root.hidden) return
     const node = root.querySelector('#photo-viewer')
     const ctx = node.getContext('2d')
-    const result = renderDome(sky,VIEW_SIZE,look)
+    const result = renderDome(cleanSkySections(sky,sections),VIEW_SIZE,look)
     ctx.putImageData(new ImageData(result,VIEW_SIZE,VIEW_SIZE),0,0)
+    paintSunPaths(ctx,(azimuth,elevation) => domePoint(look,azimuth,elevation))
     paintDomeCompass(ctx)
     const center = VIEW_SIZE / 2
     ctx.strokeStyle = viewerPick ? '#76efaf' : '#fff'
@@ -664,7 +734,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         if (!bearingValid) sky = skySource(source,{...model,reference:undefined,azimuth:0})
       }
       if (!lookReady && outputMode === 'viewer') resetView()
-      const result = convertSky(source,SIZE,model,sky)
+      const result = convertSky(source,SIZE,model,cleanSkySections(sky,sections))
       coverage = result.coverage
       clean = canvas(SIZE)
       clean.getContext('2d').putImageData(new ImageData(result.data,SIZE,SIZE),0,0)
@@ -675,6 +745,11 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         ctx.clearRect(0,0,SIZE,SIZE)
         ctx.drawImage(clean,0,0)
         paintGuides(ctx,settings.guides,bearingValid)
+        paintSunPaths(ctx,(azimuth,elevation) => {
+          const angle = azimuth*Math.PI/180
+          const radius = 1-elevation/90
+          return [Math.sin(angle)*radius,Math.cos(angle)*radius]
+        })
       } else {
         drawViewer()
       }
@@ -736,6 +811,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       lookReady = false
       solarResult = undefined
       capture.time = ''
+      sections = []
+      sectionDraft = {...sectionDefaults}
+      sectionError = ''
       measuredAzimuth = ''
       solarIssue = ''
       viewerPick = ''
@@ -816,6 +894,12 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
 
   root.addEventListener('input',event => {
     const input = event.target
+    if (input.dataset.cleanup) {
+      sectionDraft[input.dataset.cleanup] = input.value
+      sectionError = ''
+      refreshStatus()
+      return
+    }
     if (input.id === 'photo-measured-azimuth') {
       measuredAzimuth = input.value
       if (issue === 'photoBadMeasuredAzimuth') issue = ''
@@ -852,6 +936,12 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
 
   root.addEventListener('change',event => {
     const input = event.target
+    if (input.id === 'photo-show-sun-paths') {
+      showPaths = input.checked
+      refreshStatus()
+      queueDraw()
+      return
+    }
     if (input.id === 'photo-crop-free') {
       cropFree = input.checked
       setCrop(crop)
@@ -1059,6 +1149,31 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       queueView()
       return
     }
+    if (action.startsWith('cleanup-')) {
+      sectionError = ''
+      if (action === 'cleanup-reset') sections = []
+      else if (action.startsWith('cleanup-restore-')) {
+        const index = Number(action.slice(16))
+        sections = sections.filter((_,position) => index !== position)
+      } else {
+        const quadrant = action.startsWith('cleanup-quadrant-') ? Number(action.slice(17)) : undefined
+        const range = quadrant === undefined ? Object.fromEntries(
+          Object.entries(sectionDraft).map(([key,value]) => [key,value.trim() ? Number(value) : NaN])) :
+          {start:quadrant*90,end:(quadrant+1)*90,low:0,high:90}
+        const {start,end,low,high} = range
+        if (![start,end,low,high].every(Number.isFinite) || start < 0 || start >= 360 ||
+            end < 0 || end > 360 || start === end || low < 0 || high > 90 || low >= high) {
+          sectionError = 'photoCleanupInvalid'
+          refreshStatus()
+          return
+        }
+        if (!sections.some(section => section.start === start && section.end === end &&
+            section.low === low && section.high === high)) sections.push(range)
+      }
+      render()
+      root.querySelector('[data-photo="cleanup-add"]')?.focus({preventScroll:true})
+      return
+    }
     if (action === 'export' || action === 'apply') {
       if (crop) return
       draw()
@@ -1164,16 +1279,19 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   }
 
   return {
-    show(nextLanguage,nextZones,location) {
+    show(nextLanguage,nextZones,environment) {
+      const {location} = environment
+      const nextPaths = pathsFor(environment)
       for (const key of ['latitude','longitude']) {
         if (capture[key] === '' && Number.isFinite(location?.[key])) capture[key] = String(location[key])
       }
       const key = JSON.stringify(nextZones.map(zone => [zone.id,zone.name,zone.solarMap?.windows.map(window => window.name)]))
-      const changed = root.hidden || language !== nextLanguage || zonesKey !== key
+      const changed = root.hidden || language !== nextLanguage || zonesKey !== key || paths !== nextPaths
       root.hidden = false
       language = nextLanguage
       zones = nextZones
       zonesKey = key
+      paths = nextPaths
       if (changed) render()
     },
     hide() {root.hidden = true},

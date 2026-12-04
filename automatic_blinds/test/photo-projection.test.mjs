@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {cameraBearing,cameraFrame,convertSky,legacyElevation,domeBearing,domePoint,radialModel,renderDome,skyRay,skySource,sourceProjection,turnCameraQuarter,validateElevation} from '../web/photo-projection.js'
+import {cameraBearing,cleanSkySections,cameraFrame,convertSky,legacyElevation,domeBearing,domePoint,radialModel,renderDome,skyRay,skySource,sourceProjection,turnCameraQuarter,validateElevation} from '../web/photo-projection.js'
 
 const settings = {format:'fisheye',lens:'equidistant',diameter:1,centerX:.5,centerY:.5,
   fov:180,tilt:0,roll:0,azimuth:0,mirrored:false}
@@ -101,4 +101,12 @@ test('fisheye dome sees the zenith and horizon and clips directions outside the 
   const after = renderDome(sky,5,{yaw:-181,pitch:0,fov:80})
   assert.deepEqual(before,after)
   assert.equal(after[(5*2+2)*4+3],255)
+})
+
+test('photo cleanup removes selected ranges across north without altering the source sampler',() => {
+  const sky = {pixel:(az,el) => [az,el]}
+  const clean = cleanSkySections(sky,[{start:330,end:30,low:10,high:40},{start:270,end:360,low:50,high:90}])
+  for (const [az,el] of [[350,20],[-10,20],[10,40],[300,70]]) assert.equal(clean.pixel(az,el),null)
+  for (const [az,el] of [[30,20],[350,2],[0,70],[180,30]]) pointNear(clean.pixel(az,el),[az,el])
+  pointNear(sky.pixel(350,20),[350,20])
 })

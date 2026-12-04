@@ -282,6 +282,18 @@ export function skySource(source,settings) {
   return {pixel,sample,frame,projection}
 }
 
+// Sections are in sky coordinates and may cross north (for example 330°–30°).
+export function cleanSkySections(sky,sections) {
+  if (!sections.length) return sky
+  return {...sky,pixel(azimuth,elevation) {
+    const remainder = azimuth % 360
+    const bearing = remainder < 0 ? remainder + 360 : remainder
+    const removed = sections.some(({start,end,low,high}) => elevation >= low && elevation <= high &&
+      (start < end ? bearing >= start && bearing < end : bearing >= start || bearing < end))
+    return removed ? null : sky.pixel(azimuth,elevation)
+  }}
+}
+
 export function convertSky(source,size,settings,sky = skySource(source,settings)) {
   const output = new Uint8ClampedArray(size * size * 4)
   const radius = size / 2

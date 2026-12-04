@@ -2,7 +2,7 @@ import {
   AZIMUTH_STEP, BANDS, CELLS, ELEVATION_STEP, EMPTY_MASK, MAX_IMAGE_LENGTH, SEGMENTS,
   combineWindows, continuousSolarRange, normalizeAzimuth, solarCell,
 } from './solar-grid.js'
-import {calculateSunPaths} from './sun-paths.js'
+import {PATH_COLORS,pathsFor} from './sun-paths.js'
 
 const SIZE = 660
 const CENTER = SIZE / 2
@@ -10,7 +10,6 @@ const RADIUS = CENTER - 25
 const RAD = Math.PI / 180
 const COLORS = ['transparent','#ffdf4485','#ff8b38a0','#ec504bc0']
 const RANGE_COLOR = '#62e1ff'
-const PATH_COLORS = {minPath:'#52c8ff',maxPath:'#ed84ff',todayPath:'#88ff91'}
 const directions = [['north',0],['east',90],['south',180],['west',270]]
 const newWindow = name => ({name, mask:EMPTY_MASK, rotation:0, projection:'panorama', crop:{x:.5,y:.5,zoom:1}})
 
@@ -219,20 +218,6 @@ function loadPhoto(url) {
     assets.set(url,source.decode().then(() => ({source})).catch(() => null))
   }
   return assets.get(url)
-}
-
-let cachedPaths
-let cachedPathsKey
-function pathsFor(environment) {
-  if (!environment.location) return []
-  const {location,timeZone} = environment
-  const day = new Intl.DateTimeFormat('en-CA',{timeZone,dateStyle:'short'}).format(Date.now())
-  const key = JSON.stringify([location,timeZone,day])
-  if (key !== cachedPathsKey) {
-    cachedPathsKey = key
-    cachedPaths = calculateSunPaths(location,timeZone)
-  }
-  return cachedPaths
 }
 
 export function solarRangeLabel(settings) {
