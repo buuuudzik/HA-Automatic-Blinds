@@ -252,17 +252,17 @@ function overview() {
             `data-zone="${index}" data-entity="${escape(blind.entityId)}" ${!data.connected ? 'disabled' : ''}`)}` : ''}</article>`
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
-      ${zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
+      ${!zone.blinds.length ? pill('zoneNoBlinds') : zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
       ${zonePreview(zone,`data-action="view-map" data-zone="${index}"`)}
-      ${decision?.reason ? `<p class="muted">${escape(t(decision.reason))}</p>` : ''}
-      ${decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
-      <div class="zone-movement" role="group" aria-label="${escape(t('widgetAllBlinds'))}">
+      ${zone.blinds.length && decision?.reason ? `<p class="muted">${escape(t(decision.reason))}</p>` : ''}
+      ${zone.blinds.length && decision?.sunInWindow ? `<p class="muted">${escape(decision.sunInWindow)}</p>` : ''}
+      ${zone.blinds.length ? `<div class="zone-movement" role="group" aria-label="${escape(t('widgetAllBlinds'))}">
         ${[['open',t('openAll'),'play'],['close',t('closeAll'),'close'],
           ...(zone.manualPreset ? [['preset',zone.manualPreset.name,presetIcon(zone.manualPreset)]] : [])]
           .map(([action,label,symbol]) => `<button type="button" data-action="zone-${action}" data-zone="${index}"
             ${busy || !data.connected ? 'disabled' : ''}>${icon(symbol)}${escape(label)}</button>`).join('')}
-      </div>
-      ${lockPanel(index)}<div class="blinds">${rows}</div></section>`
+      </div>` : ''}
+      ${lockPanel(index)}${zone.blinds.length ? `<div class="blinds">${rows}</div>` : ''}</section>`
   }).join('')
   return `<section class="panel control"><div><div class="control-title">${heading('control')}${pill(data.armed ? 'active' : 'paused',data.armed ? 'teal' : 'amber')}</div>
     <p class="muted">${escape(t('next'))} · ${escape(date(data.nextEvaluation))}</p></div>

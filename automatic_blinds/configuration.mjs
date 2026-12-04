@@ -46,7 +46,7 @@ export function validateConfig(config) {
   for (const [index, zone] of zones.entries()) {
     if (!object(zone) || !name(zone.name) || !(name(zone.id) || Number.isFinite(zone.id)) ||
         zoneIds.has(String(zone.id)) || !optionalFlags(zone, ['enabled', 'isBedroom', 'logging']) ||
-        !Array.isArray(zone.blinds) || !zone.blinds.length) {
+        !Array.isArray(zone.blinds)) {
       throw new Error('Invalid zone #' + (index + 1))
     }
     zoneIds.add(String(zone.id))

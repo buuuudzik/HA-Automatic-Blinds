@@ -13,7 +13,7 @@ const solarDefaults = {
   elevationMin:0, elevationMax:90,
 }
 const blankBlind = () => ({name:'', entityId:''})
-const blankZone = () => ({name:'', enabled:true, blinds:[blankBlind()]})
+const blankZone = () => ({name:'', enabled:true, blinds:[]})
 const blankConfig = () => ({settings:{}, entities:{sunStatus:'sun.sun'}, zones:[blankZone()]})
 const same = (left,right) => left === right || JSON.stringify(left) === JSON.stringify(right)
 
@@ -112,6 +112,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       </div>
       <div class="zone-head"><h3>${icon('blinds')}${escape(t('blinds'))}</h3>
         ${action('addBlind','addBlind','add',path)}</div>
+      ${zone.blinds.length ? '' : `<p class="muted">${escape(t('zoneNoBlinds'))}</p>`}
       <div class="editor-blinds">${zone.blinds.map((blind,i) => {
         const key = path + '.blinds.' + i
         return `<div class="editor-blind">
@@ -127,7 +128,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
           <div class="editor-blind-preview">
             <blind-visual data-blind-preview="${key}" aria-label="${escape(t('widgetPreview'))}" role="img"
               appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}" position="58"></blind-visual>
-            ${zone.blinds.length > 1 ? action('remove','removeBlind','trash',key) : ''}
+            ${action('remove','removeBlind','trash',key)}
           </div>
         </div>`
       }).join('')}</div>

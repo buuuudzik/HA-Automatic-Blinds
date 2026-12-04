@@ -274,9 +274,9 @@ class BlindsCard extends HTMLElement {
         .map(blind => `${blind.name} ${blind.position}%`)
       const blocked = this.#active(zone.lock.pause) || zone.lock.enabled === false || !zone.enabled
       return `<article class="tile"><div class="row split"><h3>${escape(zone.name)}</h3>
-        ${positions.length ? `<span class="muted">${escape(positions.join(' · '))}</span>` : ''}</div>
+        ${positions.length || !zone.blinds.length ? `<span class="muted">${escape(positions.length ? positions.join(' · ') : this.#t('zoneNoBlinds'))}</span>` : ''}</div>
         ${blocked ? `<span class="pill">${escape(this.#t(this.#active(zone.lock.pause) ? 'paused' : 'disabled'))}</span>` : ''}
-        ${zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}</article>`
+        ${zone.blinds.length && zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}</article>`
     }).join('') || `<p class="muted">${escape(this.#t('widgetNoZones'))}</p>`}</div>`
   }
 
@@ -298,8 +298,9 @@ class BlindsCard extends HTMLElement {
       this.#active(global.pause) ? this.#t('globalTimedPause') :
         scopeButtons.slice(1).filter(([feature]) => global[feature] === false).map(([,label]) => this.#t(label)).join(' · ')
     return `${inherited ? `<p class="warning">${escape(this.#t('inheritedLocks'))} · ${escape(inherited)}</p>` : ''}
-      ${zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}
-      ${this.#locks(zone,controls)}${controls ? `<div class="group"><strong>${escape(this.#t('widgetAllBlinds'))}</strong>
+      ${zone.blinds.length && zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}
+      ${!zone.blinds.length ? `<p class="muted">${escape(this.#t('zoneNoBlinds'))}</p>` : ''}
+      ${this.#locks(zone,controls)}${controls && zone.blinds.length ? `<div class="group"><strong>${escape(this.#t('widgetAllBlinds'))}</strong>
         ${this.#coverControls(zone.blinds,'all',zone.manualPreset)}</div>` : ''}
       <div class="covers">${zone.blinds.map((blind,i) => {
         const position = blind.position === undefined ? '—' : blind.position + '%'

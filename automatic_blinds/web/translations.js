@@ -279,6 +279,7 @@ const lockLabels = [
   ['lockDay','Day scene','Scena dzień','Tagszene'],
   ['lockNight','Night scene','Scena noc','Nachtszene'],
   ['lockShade','Shading','Zacienianie','Beschattung'],
+  ['zoneNoBlinds','No blinds yet','Bez rolet','Noch keine Rollläden'],
   ['setPause','Set pause','Ustaw pauzę','Pause einstellen'],
   ['editPause','Change pause','Zmień pauzę','Pause ändern'],
   ['pauseReason','Reason','Powód','Grund'],
