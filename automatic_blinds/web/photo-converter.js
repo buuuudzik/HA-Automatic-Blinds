@@ -1,4 +1,4 @@
-import {convertSky,domeBearing,legacyElevation,renderDome,skyRay,skySource,
+import {cameraBearing,convertSky,domeBearing,domePoint,legacyElevation,renderDome,skyRay,skySource,
   sourceProjection,validateElevation} from './photo-projection.js'
 import {sunPosition} from './sun-paths.js'
 import {MAX_IMAGE_LENGTH} from './solar-grid.js'
@@ -40,7 +40,7 @@ function exportName(source) {
   return (source.replace(/\.[^.]+$/, '').trim() || 'solar-photo') + '-NESW.png'
 }
 
-function paintGuides(ctx,grid) {
+function paintGuides(ctx,grid,showDirections = true) {
   const radius = ctx.canvas.width / 2
   ctx.save()
   ctx.translate(radius,radius)
@@ -62,7 +62,7 @@ function paintGuides(ctx,grid) {
   ctx.font = 'bold ' + Math.round(radius / 12) + 'px system-ui'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  for (const [label,az] of directions) {
+  for (const [label,az] of showDirections ? directions : []) {
     const x = Math.sin(az*Math.PI/180) * (radius-18)
     const y = -Math.cos(az*Math.PI/180) * (radius-18)
     ctx.beginPath()
@@ -78,7 +78,7 @@ function paintGuides(ctx,grid) {
 export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   let original, crop, appliedCrop, cropDrag
   let source, filename = '', request = 0, pending, clean, coverage = 0
-  let settings = {...defaults}, storedCalibration = emptyCalibration, issue = '', pick = 'reference'
+  let settings = {...defaults}, storedCalibration = emptyCalibration, issue = '', pickingNorth = false
   let profiles = loadProfiles(), chosen = '', profileName = ''
   let language, zones = [], zonesKey, zoneId = '', windowIndex = '-1'
   let flash = '', solarResult, solarIssue = ''
@@ -135,11 +135,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       <div class="photo-canvases" ${source && !crop ? '' : 'hidden'}>
         <article class="photo-view"><h3>${escape(t('photoSource'))}</h3>
           <div class="photo-canvas-wrap"><canvas id="photo-source" width="${SIZE}" height="${SIZE}" aria-label="${escape(t('photoSource'))}"></canvas></div>
-          <div class="photo-picks" role="group" aria-label="${escape(t('photoMark'))}">
-            ${[['reference','photoMarkBearing','compass'],['zenith','photoMarkZenith','sun'],['horizon','photoMarkHorizon','overview'],
-               ...(settings.format === 'fisheye' ? [['center','photoMarkCenter','compass'],['edge','photoMarkEdge','overview']] : [])]
-              .map(([value,label,symbol]) => `<button type="button" data-photo="pick-${value}" aria-pressed="${pick === value}">
-                ${icon(symbol)}${escape(t(label))}</button>`).join('')}
+          <div class="photo-picks">
+            <button type="button" data-photo="source-mark-north" aria-pressed="${pickingNorth}">${icon('compass')}${escape(t('photoSetNorth'))}</button>
+            <button type="button" data-photo="reset-north" ${settings.reference || pickingNorth || viewerPick ? '' : 'disabled'}>${icon('history')}${escape(t('photoResetNorth'))}</button>
           </div>
           <p class="muted" id="photo-hint"></p>
         </article>
@@ -189,20 +187,12 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
           <h3>${escape(t('photoGeometry'))}</h3>
           <div class="editor-grid">
             ${select('format','mapProjection',[['fisheye','photoFisheye'],['panorama','mapPanorama']])}
-            ${field('photoBearing',`<input data-setting="azimuth" type="number" min="0" max="359.99" step=".01" list="photo-bearings" value="${settings.azimuth}">
-              <datalist id="photo-bearings">${directions.map(([label,value]) => option(value,label,false)).join('')}</datalist>`)}
             ${toggle('mirrored','photoMirror')}
           </div>
           <div class="editor-grid" ${settings.format === 'fisheye' ? '' : 'hidden'}>
             ${select('lens','photoLens',[['equidistant','photoEquidistant'],['equisolid','photoEquisolid'],['stereographic','photoStereographic']])}
             ${slider('fov','photoFov',100,260)}
-            ${slider('diameter','photoDiameter',.1,1.3,.005)}
-            ${slider('centerX','mapCropX',0,1,.005)}
-            ${slider('centerY','mapCropY',0,1,.005)}
-            ${slider('tilt','photoTilt',0,180)}
-            ${slider('roll','photoRoll',-180,180)}
           </div>
-          <div class="actions">${button('flip','photoTurn','history')}${button('clear-level','photoClearLevel','close')}</div>
         </section>
         <section>
           <h3>${escape(t('photoCondition'))}</h3>
@@ -241,11 +231,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   function refreshStatus() {
     const hint = root.querySelector('#photo-hint')
     if (!hint) return
-    hint.textContent = t({
-      reference:settings.reference ? 'photoBearingSet' : 'photoPickBearing',
-      horizon:settings.horizon?.length === 1 ? 'photoPickHorizonSecond' : 'photoPickHorizonFirst',
-      zenith:'photoPickZenith',center:'photoPickCenter',edge:'photoPickEdge',
-    }[pick])
+    hint.textContent = t(pickingNorth ? 'photoPickNorthSource' : settings.reference ? 'photoNorthConfirmed' : 'photoNorthNeeded')
+    root.querySelector('[data-photo="reset-north"]').disabled = !settings.reference && !pickingNorth && !viewerPick
+    root.querySelector('#photo-source').classList.toggle('picking-north',pickingNorth)
     const message = root.querySelector('#photo-issue')
     const sunStatus = root.querySelector('#photo-sun-status')
     if (sunStatus) sunStatus.textContent = solarResult ? t('photoSunAligned')
@@ -320,9 +308,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       const y = (point.y*source.height + oldOrigin[1] - newOrigin[1])/height
       if (!next || Math.hypot(x-.5,y-.5) < .5) return {x,y}
     }
-    for (const key of ['reference','zenith']) settings[key] = transfer(settings[key])
-    const horizon = settings.horizon?.map(transfer)
-    settings.horizon = horizon?.every(Boolean) ? horizon : undefined
+    settings.reference = transfer(settings.reference)
+    if (!settings.reference) settings.azimuth = defaults.azimuth
     if (next) {
       const cropped = canvas(width)
       const ctx = cropped.getContext('2d',{willReadFrequently:true})
@@ -341,7 +328,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     lookReady = false
     viewerPick = ''
     solarResult = undefined
-    pick = 'reference'
+    pickingNorth = false
     issue = ''
     render()
     root.querySelector('[data-photo="crop-open"]')?.focus({preventScroll:true})
@@ -377,10 +364,10 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       g.stroke()
       g.setLineDash([])
     }
-    const marks = [...(settings.horizon ?? []),settings.zenith,settings.reference].filter(Boolean)
-    g.lineWidth = 2
-    for (const mark of marks) {
-      g.fillStyle = mark === settings.reference ? '#72e4ab' : '#f8db6b'
+    const mark = settings.reference
+    if (mark) {
+      g.lineWidth = 2
+      g.fillStyle = '#72e4ab'
       g.strokeStyle = '#152323'
       g.beginPath()
       g.arc(box.x + mark.x * box.w,box.y + mark.y * box.h,6,0,2*Math.PI)
@@ -389,12 +376,43 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     }
   }
 
+  function paintDomeCompass(ctx) {
+    const radius = VIEW_SIZE / 2
+    ctx.save()
+    ctx.font = 'bold 15px system-ui'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    for (const [label,azimuth] of directions) {
+      const point = domePoint(look,azimuth,0)
+      if (!point) continue
+      const [x,y] = point
+      const px = radius * (1+x), py = radius * (1-y)
+      const inset = Math.min(1,.87 / Math.max(Math.hypot(x,y),.01))
+      const labelX = radius * (1+x*inset)
+      const labelY = radius * (1-y*inset) - (inset === 1 ? 17 : 0)
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(px,py)
+      ctx.lineTo(labelX,labelY)
+      ctx.stroke()
+      ctx.fillStyle = '#142322e8'
+      ctx.beginPath()
+      ctx.arc(labelX,labelY,12,0,2*Math.PI)
+      ctx.fill()
+      ctx.fillStyle = '#fff'
+      ctx.fillText(label,labelX,labelY)
+    }
+    ctx.restore()
+  }
+
   function drawViewer() {
     if (!sky || outputMode !== 'viewer' || root.hidden) return
     const node = root.querySelector('#photo-viewer')
     const ctx = node.getContext('2d')
     const result = renderDome(sky,VIEW_SIZE,look)
     ctx.putImageData(new ImageData(result,VIEW_SIZE,VIEW_SIZE),0,0)
+    if (settings.reference) paintDomeCompass(ctx)
     const center = VIEW_SIZE / 2
     ctx.strokeStyle = viewerPick ? '#76efaf' : '#fff'
     ctx.lineWidth = 2
@@ -411,7 +429,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const cardinal = directions[Math.round(heading / 90) % 4][0]
     root.querySelector('#photo-viewer-direction').textContent =
       elevation === 90 ? t('photoViewerZenith') :
-        (settings.reference ? cardinal + ' · ' : '') + `Az ${heading}° · El ${elevation}°`
+        (settings.reference ? cardinal + ` · Az ${heading}° · ` : '') + `El ${elevation}°`
     node.classList.toggle('mark-north',Boolean(viewerPick))
     node.classList.toggle('dragging',Boolean(drag?.moved))
   }
@@ -462,6 +480,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     settings.azimuth = target
     look.yaw = azimuth360(look.yaw + target - az)
     viewerPick = ''
+    pickingNorth = false
     issue = ''
     flash = mode === 'sun' ? '' : 'photoNorthMarked'
     render()
@@ -491,7 +510,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
         const ctx = root.querySelector('#photo-output').getContext('2d')
         ctx.clearRect(0,0,SIZE,SIZE)
         ctx.drawImage(clean,0,0)
-        paintGuides(ctx,settings.guides)
+        paintGuides(ctx,settings.guides,Boolean(settings.reference))
       } else {
         drawViewer()
       }
@@ -544,7 +563,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       const previous = {...settings}
       settings = {...defaults,...(chosen ? Object.fromEntries(profileFields.filter(key => key in previous).map(key => [key,previous[key]])) : {})}
       if (!chosen) settings.format = Math.abs(image.naturalWidth/image.naturalHeight-2) < .07 ? 'panorama' : 'fisheye'
-      pick = 'reference'
+      pickingNorth = false
       render()
     } catch {
       if (generation === request) {issue = 'mapInvalidImage';refreshStatus()}
@@ -552,41 +571,29 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   }
 
   function clickSource(event) {
+    if (!pickingNorth) return
     const rect = event.target.getBoundingClientRect()
     const box = sourceBox()
     const x = ((event.clientX - rect.left)*SIZE/rect.width - box.x)/box.w
     const y = ((event.clientY - rect.top)*SIZE/rect.height - box.y)/box.h
     if (x < 0 || x > 1 || y < 0 || y > 1) return
-    solarResult = undefined
-    if (pick === 'center') {
-      settings.centerX = x
-      settings.centerY = y
-      pick = 'edge'
-      render()
-      return
-    }
-    if (pick === 'edge') {
-      const diameter = 2*Math.hypot((x-settings.centerX)*source.width,(y-settings.centerY)*source.height)/Math.min(source.width,source.height)
-      settings.diameter = Math.min(1.3,Math.max(.1,diameter))
-      pick = 'reference'
-      render()
-      return
-    }
     const point = {x,y}
     try {
       const model = {...settings,...calibration(storedCalibration)}
-      const projection = sourceProjection(source.width,source.height,model)
-      if (!projection.ray(x*source.width,y*source.height)) throw Error('photoOutsideLens')
-      if (pick === 'horizon') {
-        delete settings.zenith
-        settings.horizon = settings.horizon?.length === 1 ? [...settings.horizon,point] : [point]
-      } else {
-        settings[pick] = point
-        if (pick === 'zenith') delete settings.horizon
-      }
+      const {projection,frame} = skySource(source,model)
+      const ray = projection.ray(x*source.width,y*source.height)
+      if (!ray) throw Error('photoOutsideLens')
+      if (Math.abs(ray.reduce((sum,n,i) => sum + n*frame.up[i],0)) > .995) throw Error('photoInvalidBearing')
+      look.yaw = azimuth360(look.yaw - cameraBearing(frame,ray)[0])
+      settings.reference = point
+      settings.azimuth = 0
+      solarResult = undefined
+      solarIssue = ''
+      viewerPick = ''
+      pickingNorth = false
       issue = ''
-      refreshStatus()
-      queueDraw()
+      render()
+      root.querySelector('[data-photo="source-mark-north"]')?.focus({preventScroll:true})
     } catch (error) {
       issue = error.message
       refreshStatus()
@@ -642,7 +649,6 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     solarResult = undefined
     settings[key] = input.type === 'checkbox' ? input.checked :
       ['range','number'].includes(input.type) ? Number(input.value) : input.value
-    if (key === 'tilt' || key === 'roll') {delete settings.zenith;delete settings.horizon}
     const value = root.querySelector(`[data-value="${key}"]`)
     if (value) value.textContent = settings[key]
     queueDraw()
@@ -777,6 +783,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     }
     if (action === 'choose') return root.querySelector('#photo-file').click()
     if (action === 'output-circle' || action === 'output-viewer') {
+      pickingNorth = false
       outputMode = action === 'output-viewer' ? 'viewer' : 'circle'
       viewerPick = ''
       drag = undefined
@@ -787,6 +794,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     if (action === 'viewer-mark-north' || action === 'viewer-mark-sun') {
       const mode = action.slice(12)
       viewerPick = viewerPick === mode ? '' : mode
+      pickingNorth = false
       issue = ''
       solarIssue = ''
       render()
@@ -808,21 +816,23 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
       if (!clean || !settings.reference || issue) return
       return action === 'export' ? exportPNG() : apply()
     }
-    if (action.startsWith('pick-')) {
-      pick = action.slice(5)
+    if (action === 'source-mark-north' || action === 'reset-north') {
+      pickingNorth = action === 'source-mark-north' && !pickingNorth
+      viewerPick = ''
+      issue = ''
+      if (action === 'reset-north') {
+        delete settings.reference
+        settings.azimuth = defaults.azimuth
+        solarResult = undefined
+        solarIssue = ''
+        lookReady = false
+      }
       render()
-      root.querySelector(`[data-photo="${action}"]`).focus({preventScroll:true})
+      root.querySelector('[data-photo="source-mark-north"]')?.focus({preventScroll:true})
       return
     }
-    if (['flip','clear-level','legacy','reset-calibration'].includes(action)) solarResult = undefined
-    if (action === 'flip') {
-      settings.roll = ((settings.roll + 360) % 360) - 180
-      delete settings.zenith
-      delete settings.horizon
-    } else if (action === 'clear-level') {
-      delete settings.zenith
-      delete settings.horizon
-    } else if (action === 'legacy') {
+    if (action === 'legacy' || action === 'reset-calibration') solarResult = undefined
+    if (action === 'legacy') {
       storedCalibration = formatCalibration(legacyElevation)
       profileName ||= 'ABM'
     } else if (action === 'reset-calibration') {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {cameraBearing,cameraFrame,convertSky,legacyElevation,domeBearing,radialModel,renderDome,skyRay,skySource,sourceProjection,validateElevation} from '../web/photo-projection.js'
+import {cameraBearing,cameraFrame,convertSky,legacyElevation,domeBearing,domePoint,radialModel,renderDome,skyRay,skySource,sourceProjection,validateElevation} from '../web/photo-projection.js'
 
 const settings = {format:'fisheye',lens:'equidistant',diameter:1,centerX:.5,centerY:.5,
   fov:180,tilt:0,roll:0,azimuth:0,mirrored:false}
@@ -33,6 +33,14 @@ test('panorama covers the entire sky disc while a sideways single fisheye leaves
   const zenith = {yaw:180,pitch:90,fov:180}
   pointNear(domeBearing(zenith,0,1),[0,0])
   pointNear(domeBearing(zenith,0,.5),[0,45])
+  pointNear(domePoint(zenith,0,0),[0,1])
+  pointNear(domePoint(zenith,90,0),[-1,0])
+  pointNear(domePoint(zenith,180,0),[0,-1])
+  pointNear(domePoint(zenith,270,0),[1,0])
+  const eastHorizon = {yaw:90,pitch:25,fov:80}
+  const pin = domePoint(eastHorizon,90,0)
+  pointNear(domeBearing(eastHorizon,...pin),[90,0])
+  assert.equal(domePoint(eastHorizon,270,0),undefined)
   assert.equal(domeBearing(zenith,0,0)[1],90)
   assert.equal(domeBearing(zenith,1,1),undefined)
   assert.equal(domeBearing({yaw:0,pitch:0,fov:80},0,-.5),undefined)

@@ -240,3 +240,4 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 #photo-viewer-direction { font-variant-numeric: tabular-nums; }
 
 #photo-crop { cursor: move; touch-action: none; }
+#photo-source.picking-north { cursor: crosshair; }

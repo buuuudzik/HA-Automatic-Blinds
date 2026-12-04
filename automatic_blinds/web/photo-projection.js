@@ -214,6 +214,24 @@ export function domeBearing(view,x,y) {
   return domeCamera(view)(x,y)
 }
 
+// Project a geographic direction into the same circular viewport used to sample the dome.
+export function domePoint({yaw,pitch,fov},azimuth,elevation) {
+  const bearing = (azimuth-yaw) * RAD
+  const incline = pitch * RAD
+  const height = elevation * RAD
+  const horizontal = Math.cos(height) * Math.cos(bearing)
+  const vertical = Math.sin(height)
+  const right = Math.cos(height) * Math.sin(bearing)
+  const up = vertical * Math.cos(incline) - horizontal * Math.sin(incline)
+  const depth = horizontal * Math.cos(incline) + vertical * Math.sin(incline)
+  const distance = Math.hypot(right,up)
+  const angle = Math.atan2(distance,depth)
+  const extent = fov * RAD / 2
+  if (elevation < 0 || angle > extent + 1e-10) return
+  const scale = distance > 1e-12 ? angle / (extent * distance) : 0
+  return [right * scale,up * scale]
+}
+
 export function skySource(source,settings) {
   const {width,height,data} = source
   const projection = sourceProjection(width,height,settings)
