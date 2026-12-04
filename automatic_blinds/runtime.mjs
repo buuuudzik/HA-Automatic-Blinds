@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
-import {AutomaticBlinds, SUMMARY_KEY, isSceneCommand, fromDevicePosition} from './core.mjs'
+import {AutomaticBlinds, MANUAL_LOCK_MS, SUMMARY_KEY, isSceneCommand, fromDevicePosition} from './core.mjs'
+import {coverMovement, isCommandMovement} from './cover-movement.mjs'
 import {exportConfig, validateConfig} from './configuration.mjs'
 
 const LIMITS = {runs: 1440, history: 1000, logs: 1000}
@@ -23,13 +24,18 @@ function readLockChange(value) {
 
 export function createRuntime({ha, file, now = Date.now, consoleLog = console.log}) {
   mkdirSync(dirname(file), {recursive:true})
-  const data = {config:null, armed:false, commands:{}, summary:null, runs:[], history:[], logs:[], locks:{global:{},zones:[]}}
+  const data = {config:null, armed:false, manualMoves:{}, summary:null, runs:[], history:[], logs:[], locks:{global:{},zones:[]}}
   try {
-    Object.assign(data, JSON.parse(readFileSync(file, 'utf8')))
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    Object.assign(data,saved)
+    if (!Object.hasOwn(saved,'manualMoves')) data.summary = null
+    delete data.commands
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
   let config = data.config && validateConfig(data.config)
+  const indexBlinds = value => new Map(value?.zones.flatMap(zone => zone.blinds).map(blind => [blind.entityId,blind]))
+  let blinds = indexBlinds(config)
   const revision = value => value ? createHash('sha256').update(JSON.stringify(value)).digest('hex') : null
   let configRevision = revision(data.config)
   let location = null
@@ -90,13 +96,12 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     const timestamp = now()
     const seenScene = states.get(config.entities.dayNightScene)?.state
     if (!sceneState(seenScene)) return
-    const values = new Map(Object.entries(data.commands))
-    values.set(SUMMARY_KEY, data.summary)
+    const values = new Map([[SUMMARY_KEY,data.summary]])
     const store = {get:key => values.get(key), set:(key,value) => values.set(key,value)}
     const locks = {global:data.locks.global,zones:config.zones.map(zoneLock)}
     const engine = new AutomaticBlinds(
       config, () => timestamp, store, states, clock,
-      (source,message) => log('debug',source,message), locks,
+      (source,message) => log('debug',source,message), locks, data.manualMoves,
     )
     const commands = scene ? engine.onSceneChange(scene) : engine.onScheduleEvent()
     const summary = {...store.get(SUMMARY_KEY), armed:data.armed}
@@ -121,15 +126,22 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     if (!data.armed) return
     await Promise.all(entries.map(async entry => {
       const startedAt = now()
+      entry.sentAt = new Date(startedAt).toISOString()
       try {
-        await ha.call('call_service', {
+        const response = await ha.call('call_service', {
           domain:entry.scene ? 'input_boolean' : 'cover',
           service:entry.scene ? 'turn_' + entry.scene : 'set_cover_position',
           target:{entity_id:entry.entityId},
           ...(entry.scene ? {} : {service_data:{position:entry.position}}),
         })
         entry.status = 'accepted'
-        if (!entry.scene) data.commands['blindCommandAt:' + entry.entityId] = startedAt
+        if (!entry.scene) {
+          const context = response?.context
+          if (context?.id) entry.context = {id:context.id, user_id:context.user_id}
+          if (trigger === 'scene-change' && data.manualMoves[entry.entityId] <= startedAt) {
+            delete data.manualMoves[entry.entityId]
+          }
+        }
         log('info','control',entry.entityId + ' → ' + (entry.scene ?? entry.position))
       } catch (error) {
         entry.status = /timeout|connection closed/.test(error.message) ? 'unknown' : 'error'
@@ -139,6 +151,18 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       entry.finishedAt = new Date(now()).toISOString()
     }))
     if (entries.length) save()
+  }
+
+  function trackMovement(id,movement) {
+    const blind = blinds.get(id)
+    if (!blind || now() - movement.at >= MANUAL_LOCK_MS || isCommandMovement(movement,blind,data.history)) return
+    const previous = data.manualMoves[id]
+    if (previous !== undefined && previous >= movement.at) return
+    data.manualMoves[id] = movement.at
+    if (previous === undefined || movement.at - previous >= MANUAL_LOCK_MS) {
+      log('info','control',`External movement of ${id}. Manual lock until ${new Date(movement.at + MANUAL_LOCK_MS).toISOString()}.`)
+    }
+    save()
   }
 
   const disconnect = ha.connect({
@@ -165,6 +189,10 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
           Date.parse(state.last_updated) < Date.parse(previous.last_updated)) return
       if (state) states.set(id,state)
       else states.delete(id)
+      if (blinds.has(id)) {
+        const movement = coverMovement(previous,state,event,now())
+        if (movement) enqueue(() => trackMovement(id,movement))
+      }
       if (id === config?.entities.dayNightScene && sceneState(old?.state) &&
           sceneState(state?.state) && old.state !== state.state && previous?.state !== state.state) {
         const eventConfig = config
@@ -247,7 +275,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         const zoneIds = new Set(next.zones.map(zone => String(zone.id)))
         data.locks.zones = data.locks.zones.filter(entry => zoneIds.has(entry.id))
         data.armed = false
-        data.commands = {}
+        blinds = indexBlinds(next)
+        data.manualMoves = Object.fromEntries(Object.entries(data.manualMoves).filter(([id]) => blinds.has(id)))
         data.summary = null
         log('info','app','Configuration imported. Control paused.')
         save()

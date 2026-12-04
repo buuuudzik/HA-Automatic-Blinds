@@ -22,7 +22,7 @@ const MINUTE_MS = 60 * 1000;
 export const SCENE_GRACE_MS = 15 * MINUTE_MS;
 // Ręcznie przestawiona roleta nie jest regulowana słońcem przez ten czas
 export const MANUAL_LOCK_MS = 2 * 60 * MINUTE_MS;
-// Zmiany stanu rolety do tego czasu po naszej komendzie to ruch rolety, nie ręczna zmiana
+// Okno dopasowania ruchu do komendy, gdy integracja nie udostępnia kontekstu HA
 export const COMMAND_SETTLE_MS = 5 * MINUTE_MS;
 // Korekta słońcem tylko co kwadrans: :00, :15, :30, :45
 export const SUN_CORRECTION_STEP_MINUTES = 15;
@@ -73,8 +73,6 @@ export const createMemoryStore = (): StateStore => {
 
 export const SUMMARY_KEY = "summary";
 
-const commandKey = (entityId: string) => `blindCommandAt:${entityId}`;
-
 type ControlFeature = "enabled" | Scene | "shade";
 type ControlScope = Partial<Record<ControlFeature, boolean>> & {
   pause?: { until: number; reason: string };
@@ -96,6 +94,7 @@ export class AutomaticBlinds {
     private clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
     private writeLog: (...args: string[]) => void = () => {},
     private locks: ControlLocks = {},
+    private manualMoves: Readonly<Record<string, number>> = {},
   ) {
     this.inputs = createInputs(states);
   }
@@ -190,14 +189,10 @@ export class AutomaticBlinds {
 
   /** Do kiedy roleta jest zablokowana po ręcznej zmianie (undefined = brak blokady) */
   getManualLockUntil(blind: BlindConfig, now: number): number | undefined {
-    const updated = this.inputs.getEntityLastUpdated(blind.entityId);
-    if (updated === undefined || now - updated >= MANUAL_LOCK_MS)
-      return undefined;
-
-    const commandAt = this.store.get(commandKey(blind.entityId));
-    const manual =
-      commandAt === undefined || updated > commandAt + COMMAND_SETTLE_MS;
-    return manual ? updated + MANUAL_LOCK_MS : undefined;
+    const movedAt = this.manualMoves[blind.entityId];
+    return Number.isFinite(movedAt) && movedAt <= now && now - movedAt < MANUAL_LOCK_MS
+      ? movedAt + MANUAL_LOCK_MS
+      : undefined;
   }
 
   isManuallyOverridden(blind: BlindConfig, now: number): boolean {
@@ -460,7 +455,6 @@ export class AutomaticBlinds {
         if (!zoneGate) {
           zoneSummary.blinds.push(result.summary);
           if (result.command) {
-            this.store.set(commandKey(blind.entityId), now);
             commands.push(result.command);
           }
           return;
@@ -546,7 +540,7 @@ export class AutomaticBlinds {
           target,
           lockedUntil: new Date(lockUntil).toISOString(),
           reason:
-            `manually changed at ${this.time(changedAt)} - locked until ${this.time(lockUntil)}` +
+            `external movement at ${this.time(changedAt)} - locked until ${this.time(lockUntil)}` +
             (current !== undefined &&
             Math.abs(current - target) > POSITION_TOLERANCE
               ? `; automation would target ${target}% (${decision.reason})`
@@ -571,7 +565,7 @@ export class AutomaticBlinds {
     }
 
     return {
-      command: this.positionCommand(blind, target, false),
+      command: this.positionCommand(blind, target),
       summary: {
         ...base,
         status: "command",
@@ -639,9 +633,7 @@ export class AutomaticBlinds {
   private positionCommand(
     blind: BlindConfig,
     closedness: number,
-    record = true,
   ): BlindCommand {
-    if (record) this.store.set(commandKey(blind.entityId), this.now());
     return {
       payload: {
         target: { entity_id: blind.entityId },

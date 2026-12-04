@@ -14,7 +14,7 @@ Home Assistant app for day/night scenes and solar shading. The ingress panel sho
 - A change to the scene helper directly opens or closes the blinds. A zone marked **isBedroom** skips the opening action when the day scene starts.
 - Solar correction runs during the day, at least 15 minutes after the scene changed and with the sun at least 5° above the horizon. By default it runs at :00, :15, :30 and :45. It checks the zone’s solar geometry, the configured minimum outdoor temperature and the rainy weather state.
 - Blinds with **hasDayNightStripes** use 95% closedness for shading. Other blinds target the open position. Solar correction ignores differences of 5 percentage points or less.
-- A recent blind update that falls outside the five-minute settling period after an app command puts the blind under a two-hour manual lock. Scene changes can override the lock.
+- An observed movement from outside the app puts the blind under a two-hour manual lock. Automatic Blinds matches its own commands using the Home Assistant context or, for devices that omit it, by checking movement toward the requested position within five minutes. Attribute-only updates and the first state received after a restart or reconnect serve as state information without starting a lock. Verified locks and command history survive restarts. An accepted scene command can override and clear a manual lock.
 - Set **positionInversed** when the device reports 100 as fully open. The dashboard displays closedness, where 0% is fully open and 100% is fully closed.
 
 ## Configuration

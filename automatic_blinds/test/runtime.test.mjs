@@ -21,12 +21,13 @@ function fixture(t) {
   let listeners
   let time = at
   let reject = false
+  let onCall
   const ha = {
     connect(next) { listeners = next; return () => {} },
     call(type,payload) {
       calls.push({type,...payload})
       if (reject) return Promise.reject(new Error('Home Assistant: service unavailable'))
-      return Promise.resolve()
+      return Promise.resolve(onCall?.(payload))
     },
   }
   const start = () => createRuntime({ha,file,now:() => time,consoleLog:() => {}})
@@ -47,7 +48,14 @@ function fixture(t) {
     old_state:state(entities.dayNightScene,oldValue),
     new_state:state(entities.dayNightScene,newValue,{},time),
   }})
-  return {runtime,calls,snapshot,sceneChange,start,setTime:value => {time = value},reject:() => {reject = true}}
+  const coverChange = (position,{phase = 'open',context,attributes = {}} = {}) => listeners.event({data:{
+    entity_id:cover,
+    new_state:{...state(cover,phase,{...attributes,current_position:position},time),context},
+  }})
+  return {
+    runtime,calls,snapshot,sceneChange,coverChange,start,setTime:value => {time = value},
+    reject:() => {reject = true},onCall:callback => {onCall = callback},
+  }
 }
 
 test('import previews solar correction and arming sends the inverted position',async t => {
@@ -77,10 +85,11 @@ test('import previews solar correction and arming sends the inverted position',a
 })
 
 test('scene schedule uses the Home Assistant clock and waits for the helper change',async t => {
-  const {runtime,calls,snapshot,sceneChange,setTime} = fixture(t)
-  snapshot({coverUpdated:at - 30000})
+  const {runtime,calls,snapshot,sceneChange,coverChange,setTime} = fixture(t)
+  snapshot()
   await runtime.import(config)
   await runtime.arm(true)
+  coverChange(85)
   await runtime.evaluate()
   assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
   assert.equal(calls.length,0)
@@ -97,7 +106,7 @@ test('scene schedule uses the Home Assistant clock and waits for the helper chan
 })
 
 test('failed service calls are logged and do not clear a later manual lock',async t => {
-  const {runtime,snapshot,reject,setTime} = fixture(t)
+  const {runtime,snapshot,coverChange,reject,setTime} = fixture(t)
   snapshot()
   await runtime.import(config)
   await runtime.arm(true)
@@ -107,7 +116,7 @@ test('failed service calls are logged and do not clear a later manual lock',asyn
   assert.match(runtime.status().logs[0].message,/service unavailable/)
 
   setTime(at + 15 * 60000)
-  snapshot({coverUpdated:at + 5000})
+  coverChange(70)
   await runtime.evaluate()
   assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
 })
@@ -211,4 +220,107 @@ test('temporary pauses persist, expire at the deadline, and can be ended early',
   assert.equal(calls.length,2)
   assert.throws(() => restarted.changeLock({zoneId:null,hours:5,reason:'service'}),/Invalid/)
   await assert.rejects(restarted.changeLock({zoneId:'missing',feature:'day',enabled:false}),/Unknown zone/)
+})
+
+test('fresh snapshots and attribute-only updates do not count as external movement',async t => {
+  const {runtime,snapshot,coverChange,start,setTime} = fixture(t)
+  snapshot({position:60,coverUpdated:at - 1000})
+  await runtime.import(config)
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'command')
+  coverChange(60,{attributes:{battery_level:47}})
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'command')
+
+  const restarted = start()
+  t.after(() => restarted.stop())
+  setTime(at + 15 * 60_000)
+  snapshot({position:65,coverUpdated:at + 14 * 60_000})
+  coverChange(65,{attributes:{battery_level:46}})
+  await restarted.evaluate()
+  assert.equal(restarted.status().summary.zones[0].blinds[0].status,'command')
+})
+
+test('service context matches delayed movement across restart and configuration import',async t => {
+  const {runtime,snapshot,coverChange,start,setTime,onCall} = fixture(t)
+  snapshot()
+  await runtime.import(config)
+  await runtime.arm(true)
+  onCall(() => {
+    coverChange(75,{phase:'closing', context:{id:'app-command',user_id:'supervisor'}})
+    return {context:{id:'app-command',user_id:'supervisor'}}
+  })
+  await runtime.evaluate()
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'command')
+
+  const restarted = start()
+  t.after(() => restarted.stop())
+  setTime(at + 15 * 60_000)
+  snapshot({position:75,coverUpdated:at})
+  await restarted.import(config)
+  coverChange(5,{context:{id:'delayed-update',parent_id:'app-command'}})
+  await restarted.evaluate()
+  assert.equal(restarted.status().summary.zones[0].blinds[0].status,'in-target')
+})
+
+test('movement toward an app target without context is ignored, but external input locks immediately',async t => {
+  const {runtime,snapshot,coverChange,setTime,onCall} = fixture(t)
+  snapshot()
+  await runtime.import(config)
+  await runtime.arm(true)
+  onCall(() => ({context:{id:'app-command',user_id:'supervisor'}}))
+  await runtime.evaluate()
+  setTime(at + 60_000)
+  coverChange(45,{phase:'closing'})
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'waiting')
+  setTime(at + 90_000)
+  coverChange(20,{phase:'closing',context:{id:'manual',user_id:'resident'}})
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+})
+
+test('verified external movement survives restart and expires two hours from the last observed movement',async t => {
+  const {runtime,snapshot,coverChange,start,setTime} = fixture(t)
+  snapshot()
+  await runtime.import(config)
+  coverChange(65)
+  const movedAt = at + 10_000
+  setTime(movedAt)
+  coverChange(45)
+  await runtime.evaluate()
+  const expected = new Date(movedAt + 2 * 3600000).toISOString()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].lockedUntil,expected)
+
+  const restarted = start()
+  t.after(() => restarted.stop())
+  setTime(at + 15 * 60_000)
+  snapshot({position:45,coverUpdated:at + 14 * 60_000})
+  await restarted.import(config)
+  coverChange(45,{attributes:{battery_level:80}})
+  await restarted.evaluate()
+  assert.equal(restarted.status().summary.zones[0].blinds[0].lockedUntil,expected)
+  setTime(movedAt + 2 * 3600000)
+  await restarted.evaluate()
+  assert.equal(restarted.status().summary.zones[0].blinds[0].lockedUntil,undefined)
+})
+
+test('contextless movement away from the app target is external and a scene can clear its lock',async t => {
+  const {runtime,snapshot,coverChange,sceneChange,setTime} = fixture(t)
+  snapshot({position:90})
+  await runtime.import(config)
+  await runtime.arm(true)
+  await runtime.evaluate()
+
+  setTime(at + 60_000)
+  coverChange(95,{phase:'opening'})
+  await runtime.evaluate()
+  assert.equal(runtime.status().summary.zones[0].blinds[0].status,'manual-lock')
+
+  sceneChange('on','off')
+  await runtime.evaluate()
+  assert.equal(runtime.status().history[0].trigger,'scene-change')
+  assert.equal(runtime.status().history[0].status,'accepted')
+  assert.equal(runtime.status().summary.zones[0].blinds[0].lockedUntil,undefined)
 })
