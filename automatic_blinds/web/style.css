@@ -337,3 +337,13 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 .zone-notes-field { margin-top: .75rem; }
 .zone-notes { margin-block: .4rem; }
 .zone-notes p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.coffee-link {
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-block-start: .65rem; padding: .35rem .65rem; min-block-size: 2rem;
+  border: 1px solid #e8c85b; border-radius: .55rem;
+  background: #ffe083; color: #302407; font-size: .85rem; font-weight: 650;
+  text-decoration: none; white-space: nowrap;
+}
+.coffee-link:hover { background: #ffd35c; }
+.coffee-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
