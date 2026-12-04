@@ -11,6 +11,7 @@ RUN npm run build
 
 FROM node:24-alpine
 WORKDIR /app
+COPY config.yaml ./
 COPY *.mjs ./
 COPY web ./web
 COPY --from=build /app/core.mjs ./

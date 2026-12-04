@@ -9,6 +9,13 @@ import {MAX_CONFIG_BYTES} from './solar-grid.js'
 import {createConfigEditor} from './config-editor.js'
 import {resolveLanguage, translations} from './translations.js'
 
+void fetch('./api/version').then(async response => {
+  if (!response.ok) return
+  const {version} = await response.json()
+  if (typeof version !== 'string' || !version) return
+  for (const field of document.querySelectorAll('[data-app-version]')) field.textContent = version
+}).catch(() => {})
+
 const view = document.querySelector('#view')
 const interfaceSettings = document.querySelector('#interface-settings')
 const languageSelect = document.querySelector('#language')
@@ -449,6 +456,10 @@ function render() {
   languageSelect.querySelector('[value="auto"]').textContent = t('languageAsHomeAssistant')
   document.querySelector('#language-label').textContent = t('interfaceLanguage')
   document.querySelector('#language-hint').textContent = t('languagePreferenceHint')
+  document.querySelector('#app-about').hidden = tab !== 'configuration'
+  for (const key of ['title','version-label','description','support']) {
+    document.querySelector('#about-' + key).textContent = t('about-' + key)
+  }
   interfaceSettings.hidden = tab !== 'configuration'
   for (const button of document.querySelectorAll('[data-tab]')) {
     const label = t(button.dataset.tab)

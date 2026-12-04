@@ -347,3 +347,7 @@ blind-visual canvas { display: block; width: 100%; height: auto; }
 }
 .coffee-link:hover { background: #ffd35c; }
 .coffee-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+.about-panel { margin-block-start: .85rem; }
+.about-panel > p { margin-block-start: .35rem; }
+.about-panel .coffee-link { margin-block-start: .65rem; }

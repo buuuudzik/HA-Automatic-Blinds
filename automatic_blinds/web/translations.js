@@ -703,6 +703,10 @@ for (const [key,en,pl,de] of conditionsLabels) {
 
 
 const guideLabels = [
+  ["about-title", "About Automatic Blinds", "O aplikacji Automatic Blinds", "Über Automatic Blinds"],
+  ["about-version-label", "Version", "Wersja", "Version"],
+  ["about-description", "Automates blind positions with day and night scenes, solar shading and window protection.", "Ustawia rolety według scen dnia i nocy, położenia słońca i reguł ochrony okien.", "Steuert Rollos nach Tag- und Nachtszenen, Sonnenstand und Fensterschutz."],
+  ["about-support", "If the app is useful to you, you can support its development.", "Jeśli aplikacja Ci się przydaje, możesz wesprzeć jej rozwój.", "Wenn dir die App hilft, kannst du ihre Entwicklung unterstützen."],
   ['solarSchedule','Sun today','Słońce dziś','Sonne heute'],
   ['scheduleHint','Direct sun estimated from the solar path and each zone’s map or angles. Levels show the suggested closedness for opaque blinds. Cloud cover and current blind positions can change room lighting.','Przewidywane bezpośrednie słońce według toru i mapy lub kątów strefy. Poziomy pokazują zalecane zasłonięcie rolety nieprzezroczystej. Chmury i bieżąca pozycja rolet mogą zmienić oświetlenie pokoju.','Direkte Sonne geschätzt anhand der Sonnenbahn und der Karte oder Winkel der Zone. Die Stufen zeigen den empfohlenen Schließgrad für blickdichte Rollos. Wolken und aktuelle Rollopositionen können die Raumbeleuchtung ändern.'],
   ['scheduleFrom','From','Od','Von'],

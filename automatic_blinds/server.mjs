@@ -10,6 +10,10 @@ import {readFile} from 'node:fs/promises'
 import {createHomeAssistant} from './home-assistant.mjs'
 import {createRuntime} from './runtime.mjs'
 
+const appVersion = readFile(new URL('./config.yaml', import.meta.url), 'utf8')
+  .then(config => config.match(/^version:\s*["']?([\w.+-]+)/m)?.[1] ?? null)
+  .catch(() => null)
+
 const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
@@ -54,6 +58,7 @@ export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassist
     const path = url.pathname.replace(/^\//,'')
     try {
       if (request.method === 'GET') {
+        if (path === 'api/version') return json(response,200,{version:await appVersion})
         if (path === 'api/status') return json(response,200,runtime.status({includeConfig:url.searchParams.get('config') !== '0'}))
         if (path === 'api/entities') return json(response,200,runtime.entityCatalog())
         if (path === 'api/conditions') return json(response,200,await runtime.conditions())
