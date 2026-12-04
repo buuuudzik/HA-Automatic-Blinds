@@ -186,26 +186,32 @@ export function cameraBearing(frame,ray) {
   return [Math.atan2(east,north) / RAD, Math.atan2(dot(ray,frame.up),Math.hypot(east,north)) / RAD]
 }
 
-function perspectiveCamera({yaw,pitch,fov}) {
+function domeCamera({yaw,pitch,fov}) {
   const heading = yaw * RAD
   const incline = pitch * RAD
   const sinHeading = Math.sin(heading)
   const cosHeading = Math.cos(heading)
   const sinIncline = Math.sin(incline)
   const cosIncline = Math.cos(incline)
-  const extent = Math.tan(fov * RAD / 2)
+  const extent = fov * RAD / 2
   return (x,y) => {
-    const forward = cosIncline - y * extent * sinIncline
-    const right = x * extent
-    const up = sinIncline + y * extent * cosIncline
+    const radius = Math.hypot(x,y)
+    if (radius > 1) return
+    const angle = radius * extent
+    const radialScale = radius ? Math.sin(angle) / radius : extent
+    const depth = Math.cos(angle)
+    const forward = cosIncline * depth - y * radialScale * sinIncline
+    const right = x * radialScale
+    const up = sinIncline * depth + y * radialScale * cosIncline
+    if (up < -1e-10) return
     const east = sinHeading * forward + cosHeading * right
     const north = cosHeading * forward - sinHeading * right
-    return [Math.atan2(east,north) / RAD, Math.atan2(up,Math.hypot(east,north)) / RAD]
+    return [Math.atan2(east,north) / RAD, Math.atan2(Math.max(0,up),Math.hypot(east,north)) / RAD]
   }
 }
 
-export function perspectiveBearing(view,x,y) {
-  return perspectiveCamera(view)(x,y)
+export function domeBearing(view,x,y) {
+  return domeCamera(view)(x,y)
 }
 
 export function skySource(source,settings) {
@@ -260,14 +266,15 @@ export function convertSky(source,size,settings,sky = skySource(source,settings)
   return {data:output,coverage:disc ? visible / disc : 0}
 }
 
-export function renderPerspective(sky,size,view) {
+export function renderDome(sky,size,view) {
   const output = new Uint8ClampedArray(size * size * 4)
-  const bearing = perspectiveCamera(view)
+  const bearing = domeCamera(view)
   for (let y = 0; y < size; y++) {
     const dy = 1 - (y + .5) * 2 / size
     for (let x = 0; x < size; x++) {
       const dx = (x + .5) * 2 / size - 1
-      const point = sky.pixel(...bearing(dx,dy))
+      const direction = bearing(dx,dy)
+      const point = direction && sky.pixel(...direction)
       if (point) sky.sample(point,output,(y * size + x) * 4)
     }
   }

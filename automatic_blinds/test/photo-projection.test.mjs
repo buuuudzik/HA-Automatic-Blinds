@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {cameraBearing,cameraFrame,convertSky,legacyElevation,perspectiveBearing,radialModel,renderPerspective,skyRay,skySource,sourceProjection,validateElevation} from '../web/photo-projection.js'
+import {cameraBearing,cameraFrame,convertSky,legacyElevation,domeBearing,radialModel,renderDome,skyRay,skySource,sourceProjection,validateElevation} from '../web/photo-projection.js'
 
 const settings = {format:'fisheye',lens:'equidistant',diameter:1,centerX:.5,centerY:.5,
   fov:180,tilt:0,roll:0,azimuth:0,mirrored:false}
@@ -30,6 +30,12 @@ test('camera frame maps a marked eastern landmark, centers zenith and can level 
 })
 
 test('panorama covers the entire sky disc while a sideways single fisheye leaves unobserved areas',() => {
+  const zenith = {yaw:180,pitch:90,fov:180}
+  pointNear(domeBearing(zenith,0,1),[0,0])
+  pointNear(domeBearing(zenith,0,.5),[0,45])
+  assert.equal(domeBearing(zenith,0,0)[1],90)
+  assert.equal(domeBearing(zenith,1,1),undefined)
+  assert.equal(domeBearing({yaw:0,pitch:0,fov:80},0,-.5),undefined)
   const source = {width:200,height:100,data:new Uint8ClampedArray(200 * 100 * 4).fill(100)}
   const pano = convertSky(source,60,{...settings,format:'panorama'})
   assert.equal(pano.coverage,1)
@@ -58,15 +64,21 @@ test('the legacy elevation table is declarative, validated and sampled in the ri
   assert.ok(corrected.data[pixel] < plain.data[pixel], 'Lower apparent elevation samples farther toward the northern rim')
 })
 
-test('perspective axes follow the viewing angles and reuse the map calibration',() => {
-  pointNear(perspectiveBearing({yaw:90,pitch:25,fov:80},0,0),[90,25])
-  pointNear(perspectiveBearing({yaw:0,pitch:0,fov:80},1,0),[40,0])
-  pointNear(perspectiveBearing({yaw:0,pitch:0,fov:80},0,1),[0,40])
+test('fisheye dome sees the zenith and horizon and clips directions outside the sky',() => {
+  pointNear(domeBearing({yaw:90,pitch:25,fov:80},0,0),[90,25])
+  pointNear(domeBearing({yaw:0,pitch:0,fov:80},1,0),[40,0])
+  pointNear(domeBearing({yaw:0,pitch:0,fov:80},0,1),[0,40])
+  const zenith = {yaw:180,pitch:90,fov:180}
+  pointNear(domeBearing(zenith,0,1),[0,0])
+  pointNear(domeBearing(zenith,0,.5),[0,45])
+  assert.equal(domeBearing(zenith,0,0)[1],90)
+  assert.equal(domeBearing(zenith,1,1),undefined)
+  assert.equal(domeBearing({yaw:0,pitch:0,fov:80},0,-.5),undefined)
   const source = {width:200,height:100,data:new Uint8ClampedArray(200 * 100 * 4).fill(100)}
   const sky = skySource(source,{...settings,format:'panorama'})
   pointNear(cameraBearing(sky.frame,skyRay(sky.frame,Math.PI / 2,Math.PI / 6)),[90,30])
-  const before = renderPerspective(sky,5,{yaw:179,pitch:0,fov:80})
-  const after = renderPerspective(sky,5,{yaw:-181,pitch:0,fov:80})
+  const before = renderDome(sky,5,{yaw:179,pitch:0,fov:80})
+  const after = renderDome(sky,5,{yaw:-181,pitch:0,fov:80})
   assert.deepEqual(before,after)
   assert.equal(after[(5*2+2)*4+3],255)
 })

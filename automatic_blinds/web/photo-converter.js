@@ -1,4 +1,4 @@
-import {cameraBearing,convertSky,legacyElevation,perspectiveBearing,renderPerspective,skyRay,skySource,
+import {convertSky,domeBearing,legacyElevation,renderDome,skyRay,skySource,
   sourceProjection,validateElevation} from './photo-projection.js'
 import {sunPosition} from './sun-paths.js'
 import {MAX_IMAGE_LENGTH} from './solar-grid.js'
@@ -85,7 +85,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   const capture = {time:'',offset:'',latitude:'',longitude:''}
   let outputMode = 'circle', sky, lookReady = false, drawViewFrame
   const viewMoves = {left:[-5,0],right:[5,0],up:[0,5],down:[0,-5]}
-  let look = {yaw:0,pitch:0,fov:80}, viewerPick = '', drag
+  const zenithView = {yaw:180,pitch:90,fov:180}
+  let look = {...zenithView}, viewerPick = '', drag
 
   const option = (value,label,selected) => `<option value="${escape(value)}" ${selected ? 'selected' : ''}>${escape(label)}</option>`
   const field = (label,content) => `<label class="editor-field">${escape(t(label))}${content}</label>`
@@ -392,7 +393,7 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     if (!sky || outputMode !== 'viewer' || root.hidden) return
     const node = root.querySelector('#photo-viewer')
     const ctx = node.getContext('2d')
-    const result = renderPerspective(sky,VIEW_SIZE,look)
+    const result = renderDome(sky,VIEW_SIZE,look)
     ctx.putImageData(new ImageData(result,VIEW_SIZE,VIEW_SIZE),0,0)
     const center = VIEW_SIZE / 2
     ctx.strokeStyle = viewerPick ? '#76efaf' : '#fff'
@@ -409,7 +410,8 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const elevation = Math.round(look.pitch)
     const cardinal = directions[Math.round(heading / 90) % 4][0]
     root.querySelector('#photo-viewer-direction').textContent =
-      (settings.reference ? cardinal + ' · ' : '') + `Az ${heading}° · El ${elevation}°`
+      elevation === 90 ? t('photoViewerZenith') :
+        (settings.reference ? cardinal + ' · ' : '') + `Az ${heading}° · El ${elevation}°`
     node.classList.toggle('mark-north',Boolean(viewerPick))
     node.classList.toggle('dragging',Boolean(drag?.moved))
   }
@@ -420,15 +422,15 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   }
 
   function resetView() {
-    const [yaw,pitch] = sky && settings.format === 'fisheye' ? cameraBearing(sky.frame,[0,0,1]) : [0,0]
-    look = {yaw,pitch:limit(pitch,-55,55),fov:80}
+    look = {...zenithView}
     lookReady = true
   }
 
   function markViewerBearing(x,y,mode = viewerPick) {
     if (!sky) return
-    const [az,elevation] = perspectiveBearing(look,x,y)
-    const point = Math.abs(elevation) < 84.5 && sky.pixel(az,elevation)
+    const direction = domeBearing(look,x,y)
+    const [az,elevation] = direction ?? []
+    const point = direction && elevation < 84.5 && sky.pixel(az,elevation)
     if (!point) {
       issue = 'photoInvalidBearing'
       refreshStatus()
@@ -708,9 +710,9 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
     const dx = event.clientX - drag.x
     const dy = event.clientY - drag.y
     if (!drag.moved && Math.hypot(dx,dy) < 4) return
-    const scale = look.fov / event.target.getBoundingClientRect().width
+    const scale = Math.min(look.fov,90) / event.target.getBoundingClientRect().width
     look.yaw = azimuth360(look.yaw - dx*scale)
-    look.pitch = limit(look.pitch + dy*scale,-87,87)
+    look.pitch = limit(look.pitch + dy*scale,0,90)
     drag = {id:event.pointerId,x:event.clientX,y:event.clientY,moved:true}
     queueView()
   })
@@ -730,14 +732,14 @@ export function createPhotoConverter(root,{t,escape,icon,applyPhoto}) {
   root.addEventListener('wheel',event => {
     if (event.target.id !== 'photo-viewer' || !sky) return
     event.preventDefault()
-    look.fov = limit(look.fov + Math.sign(event.deltaY)*5,35,110)
+    look.fov = limit(look.fov + Math.sign(event.deltaY)*5,35,180)
     queueView()
   },{passive:false})
 
   function nudge(direction) {
     const [yaw,pitch] = viewMoves[direction]
     look.yaw = azimuth360(look.yaw + yaw)
-    look.pitch = limit(look.pitch + pitch,-87,87)
+    look.pitch = limit(look.pitch + pitch,0,90)
     queueView()
   }
 
