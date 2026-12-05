@@ -198,14 +198,6 @@ class BlindsCard extends HTMLElement {
 
   #connect() {
     if (!this.isConnected || this.#preview || !this.#hass) return
-    if (!this.#hass.user?.is_admin) {
-      this.#unsubscribe?.()
-      this.#unsubscribe = undefined
-      this.#channel = undefined
-      this.#view = undefined
-      this.#render()
-      return
-    }
     const channel = client(this.#hass)
     if (this.#channel !== channel) {
       this.#unsubscribe?.()
@@ -233,6 +225,7 @@ class BlindsCard extends HTMLElement {
   #active(pause) {return pause?.until > Date.now() + this.#offset}
 
   #locks(zone,controls) {
+    if (this.#view.limited) return ''
     const scope = this.#scope(zone)
     const pause = scope.pause
     const chosen = this.#reason ?? pause?.reason ?? 'service'
@@ -310,7 +303,7 @@ class BlindsCard extends HTMLElement {
             appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}"
             position="${escape(blind.position)}" target="${escape(blind.target)}"></blind-visual>
           <div class="cover-details"><h3>${escape(blind.name)}</h3>
-            <span class="muted">${escape(this.#t('live'))} ${position} · ${escape(this.#t('target'))} ${target}</span>
+            <span class="muted">${escape(this.#t('live'))} ${position}${this.#view.limited ? '' : ` · ${escape(this.#t('target'))} ${target}`}</span>
             ${blind.status ? `<span class="muted">${escape(this.#t(blind.status))}</span>` : ''}
             ${blind.reason ? `<p class="muted">${escape(this.#t(blind.reason))}</p>` : ''}
           </div>${controls ? this.#coverControls([blind],i) : ''}</article>`
@@ -321,12 +314,12 @@ class BlindsCard extends HTMLElement {
     const view = this.#view
     const zone = this.#zone()
     const active = this.shadowRoot.activeElement
-    const controls = this.#config.controls !== false
+    const controls = this.#config.controls !== false && !view?.limited
     const defaultTitle = this.isZone ? zone?.name ?? this.#t('widgetZone') : 'Automatic Blinds'
     let contents
     if (this.#error) {
       contents = `<p class="warning">${escape(this.#t('widgetSetupRequired'))}</p><small>${escape(this.#error.message)}</small>`
-    } else if (!this.#preview && this.#hass?.user?.is_admin === false) {
+    } else if (view?.accessDenied) {
       contents = `<p class="warning">${escape(this.#t('widgetAdmin'))}</p>`
     } else if (!view) {
       contents = `<p class="muted">${escape(this.#t('widgetConnecting'))}</p>`
@@ -335,8 +328,8 @@ class BlindsCard extends HTMLElement {
     } else contents = this.#system(controls)
     const activeState = view?.armed && view.global.enabled !== false && !this.#active(view.global.pause)
     this.shadowRoot.innerHTML = `<ha-card><header><h2>${escape(this.#config.title ?? defaultTitle)}</h2>
-      ${view ? `<div class="pills">
-        <span class="pill">${escape(this.#t(view.connected ? activeState ? 'active' : 'paused' : 'disconnected'))}</span>
+      ${view && !view.accessDenied ? `<div class="pills">
+        <span class="pill">${escape(this.#t(view.connected ? view.limited ? 'widgetReadOnly' : activeState ? 'active' : 'paused' : 'disconnected'))}</span>
         ${zone?.enabled === false ? `<span class="pill">${escape(this.#t('disabled'))}</span>` : ''}
         ${view.scene ? `<span class="pill">${escape(this.#t(view.scene))}</span>` : ''}</div>` : ''}</header>
       ${contents}${this.#message ? `<p class="warning" role="status">${escape(this.#message)}</p>` : ''}</ha-card>`

@@ -102,6 +102,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             ${check('settings.notAfterSun','notAfterSun',draft.settings.notAfterSun)}
             ${check('settings.notBeforeSun','notBeforeSun',draft.settings.notBeforeSun)}
             ${check('settings.sunCorrectionOnlyAtQuarterHours','sunCorrectionOnlyAtQuarterHours',draft.settings.sunCorrectionOnlyAtQuarterHours !== false)}
+            ${check('settings.widgetsAdminOnly','widgetsAdminOnly',draft.settings.widgetsAdminOnly)}
             ${check('settings.logging','logging',draft.settings.logging)}
             ${choices('settings.sceneGrouping','sceneGrouping',[
               ['limited','sceneGroupingLimited'],['bedroom','sceneGroupingBedroom'],['all','sceneGroupingAll'],

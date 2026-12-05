@@ -37,7 +37,7 @@ export function createWidgetSetup(root,{t,escape,icon,notify}) {
     const configured = setup?.configured
     const stateLabel = {current:'widgetInstallCurrent',outdated:'widgetInstallOutdated',missing:'widgetInstallMissing'}[setup?.state] ?? 'widgetConnecting'
     root.innerHTML = `<section class="panel">${heading('widgets','widgets')}
-      <p class="muted">${escape(t('widgetAdmin'))}</p>
+      <p class="muted">${escape(t('widgetAccessHelp'))}</p>
       <div class="widget-steps">
         <article class="widget-step">
           <h3>${icon('download')}${escape(t('widgetInstall'))}</h3>

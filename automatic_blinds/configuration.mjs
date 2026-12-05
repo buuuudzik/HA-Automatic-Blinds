@@ -8,7 +8,7 @@ const entityDomains = {
   nightSceneHour: 'input_datetime', weather: 'weather', humidity: 'sensor', porchIlluminance: 'sensor', windSpeed: 'sensor',
 }
 const required = new Set(['sunStatus', 'dayNightScene', 'daySceneHour', 'nightSceneHour'])
-const flags = ['logging', 'notBeforeSun', 'notAfterSun', 'sunCorrectionOnlyAtQuarterHours', 'shadeDirectlyOnDay', 'usePorchForShading']
+const flags = ['widgetsAdminOnly', 'logging', 'notBeforeSun', 'notAfterSun', 'sunCorrectionOnlyAtQuarterHours', 'shadeDirectlyOnDay', 'usePorchForShading']
 const angles = ['azimuthDirection', 'azimuthMinOffset', 'azimuthMaxOffset', 'elevationMin', 'elevationMax']
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const name = value => typeof value === 'string' && value.trim().length > 0

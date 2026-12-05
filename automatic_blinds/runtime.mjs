@@ -674,7 +674,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         }
       }) ?? []
       return {
-        connected, armed:data.armed, clockAt:now(), timeZone, global:data.locks.global,
+        connected, armed:data.armed, widgetsAdminOnly:config?.settings.widgetsAdminOnly === true, clockAt:now(), timeZone, global:data.locks.global,
         helperEnabled:!enabledId || states.get(enabledId)?.state === 'on',
         scene:sceneState(sceneStateValue) ? sceneStateValue === 'on' ? 'day' : 'night' : null,
         sceneId, latest:data.summary?.at, result:data.summary?.result,

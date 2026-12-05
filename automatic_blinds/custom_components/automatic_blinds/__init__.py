@@ -1,12 +1,28 @@
-"""Expose dashboard state and controls to Home Assistant administrators."""
+"""Expose dashboard state and controls to authenticated Home Assistant users."""
 
 import asyncio
 
 import aiohttp
 import voluptuous as vol
 
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+
+def restricted_view(result, user):
+    if result.get("widgetsAdminOnly"):
+        return {"accessDenied": True, "zones": []}
+    zones = []
+    for zone in result["zones"]:
+        blinds = [
+            {key: blind[key] for key in ("name", "state", "position", "appearance", "movement") if key in blind}
+            for blind in zone["blinds"]
+            if user.permissions.check_entity(blind["entityId"], POLICY_READ)
+        ]
+        if blinds:
+            zones.append({"id": zone["id"], "name": zone["name"], "blinds": blinds, "lock": {}})
+    return {"limited": True, "connected": result["connected"], "clockAt": result["clockAt"], "global": {}, "zones": zones}
 
 
 async def async_setup(hass, config):
@@ -35,9 +51,10 @@ async def async_setup(hass, config):
                 "Automatic Blinds is unavailable.",
             )
             return
+        if path == "/view" and not connection.user.is_admin:
+            result = restricted_view(result, connection.user)
         connection.send_result(msg["id"], result)
 
-    @websocket_api.require_admin
     @websocket_api.websocket_command({"type": "automatic_blinds/status"})
     @websocket_api.async_response
     async def status(hass, connection, msg):
