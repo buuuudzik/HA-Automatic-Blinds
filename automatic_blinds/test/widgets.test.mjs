@@ -29,7 +29,7 @@ async function fixture(t) {
   return {temp,runtime}
 }
 
-test('installer writes a versioned resource and registers integration without replacing existing YAML',async t => {
+test('installer writes a stable resource and versioned assets and registers integration without replacing existing YAML',async t => {
   const {temp,runtime} = await fixture(t)
   const yaml = join(temp,'configuration.yaml')
   const original = 'default_config:\n# Keep this line\nautomation: !include automations.yaml\n'
@@ -49,7 +49,12 @@ test('installer writes a versioned resource and registers integration without re
   assert.equal((await get('/api/widgets/setup')).state,'missing')
   const installed = await get('/api/widgets/install',true)
   assert.equal(installed.state,'current')
-  assert.match(installed.resource,/^\/local\/automatic_blinds\/automatic-blinds-cards\.js\?v=[a-f0-9]+$/)
+  assert.equal(installed.resource,'/local/automatic_blinds/automatic-blinds-cards.js')
+  const widgetDirectory = join(temp,'www','automatic_blinds')
+  const {version} = JSON.parse(await readFile(join(widgetDirectory,'version.json'),'utf8'))
+  assert.match(version,/^[a-f0-9]{16}$/)
+  assert.match(await readFile(join(widgetDirectory,'automatic-blinds-cards.js'),'utf8'),/cache:'no-store'/)
+  assert.ok((await readFile(join(widgetDirectory,'card-'+version+'.js'))).length > 0)
   const manifest = JSON.parse(await readFile(join(temp,'custom_components','automatic_blinds','manifest.json')))
   assert.equal(manifest.domain,'automatic_blinds')
   assert.equal((await get('/api/widgets/configure',true)).configured,true)
