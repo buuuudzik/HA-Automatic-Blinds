@@ -1,3 +1,4 @@
+import {sceneModes, sceneWindows, validSceneSchedule} from "./scene-schedule.js"
 import {attachEntityPicker} from './entity-picker.js'
 import {EMPTY_MASK} from './solar-grid.js'
 import {presetIcon, presetIcons} from './zone-preset.js'
@@ -9,14 +10,14 @@ const entities = {
   nightSceneHour:'input_datetime', weather:'weather', humidity:'sensor', porchIlluminance:'sensor', windSpeed:'sensor',
 }
 const roomActions = ['auto','hold','open','close','winter'].map(value => [value,'roomAction-' + value])
-const required = new Set(['sunStatus','dayNightScene','daySceneHour','nightSceneHour'])
+const required = new Set(['sunStatus','dayNightScene'])
 const solarDefaults = {
   azimuthDirection:180, azimuthMinOffset:-45, azimuthMaxOffset:45,
   elevationMin:0, elevationMax:90,
 }
 const blankBlind = () => ({name:'', entityId:''})
 const blankZone = () => ({name:'', enabled:true, blinds:[]})
-const blankConfig = () => ({settings:{}, entities:{sunStatus:'sun.sun'}, zones:[blankZone()]})
+const blankConfig = () => ({settings:{daySceneMode:'time',daySceneTime:'07:30',nightSceneMode:'time',nightSceneTime:'21:00'}, entities:{sunStatus:'sun.sun'}, zones:[blankZone()]})
 const same = (left,right) => left === right || JSON.stringify(left) === JSON.stringify(right)
 
 export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,paintPreview,loadEntities}) {
@@ -59,6 +60,38 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     ${icon(symbol)}${escape(t(label))}</button>`
   const title = (label,symbol) => `<h2>${icon(symbol)}${escape(t(label))}</h2>`
 
+  function scheduleFields(scene) {
+    const key = scene + 'Scene'
+    const mode = draft.settings[key + 'Mode']
+    const hours = sceneWindows[scene]
+    const time = (suffix,label) => field('settings.' + key + suffix,label,draft.settings[key + suffix],
+      `type="time" min="${hours.min}" max="${hours.max}" required`)
+    const options = sceneModes.map(value => [value,'sceneMode-' + value])
+    if (saved && saved.settings[key + 'Mode'] === undefined) options.unshift(['','sceneMode-legacy'])
+    return `<fieldset class="editor-solar">
+      <legend>${escape(t(scene))}${mode === undefined ? '' : ' · ' + hours.min + '–' + hours.max}</legend>
+      <div class="editor-grid">
+        ${choices('settings.' + key + 'Mode','sceneMode',options,mode ?? '')}
+        ${mode === 'time' ? time('Time','sceneTime') : ''}
+        ${mode === 'window' ? time('Earliest','sceneEarliest') + time('Latest','sceneLatest') : ''}
+        ${mode === 'solarOffset' ? choices('settings.' + key + 'SolarEvent','sceneSolarEvent',[
+          ['sunrise','sceneSunrise'],['sunset','sceneSunset'],
+        ],draft.settings[key + 'SolarEvent']) + integer('settings.' + key + 'OffsetMinutes','sceneOffsetMinutes',
+          draft.settings[key + 'OffsetMinutes'],-720,720,'','required') : ''}
+        ${mode === undefined ? check('settings.' + (scene === 'day' ? 'notAfterSun' : 'notBeforeSun'),
+          scene === 'day' ? 'notAfterSun' : 'notBeforeSun',
+          draft.settings[scene === 'day' ? 'notAfterSun' : 'notBeforeSun']) : ''}
+      </div>
+    </fieldset>`
+  }
+
+  function validateScheduleInputs() {
+    for (const scene of ['day','night']) {
+      const latest = root.querySelector(`[data-path="settings.${scene}SceneLatest"]`)
+      latest?.setCustomValidity(validSceneSchedule(draft.settings,scene) ? '' : t('sceneWindowError'))
+    }
+  }
+
   function render(focus) {
     if (!draft) return
     picker.close()
@@ -99,8 +132,6 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
         <section class="panel">${title('automationSettings','configuration')}
           <div class="editor-grid">
             ${number('settings.minTemp','minTemp',draft.settings.minTemp)}
-            ${check('settings.notAfterSun','notAfterSun',draft.settings.notAfterSun)}
-            ${check('settings.notBeforeSun','notBeforeSun',draft.settings.notBeforeSun)}
             ${check('settings.sunCorrectionOnlyAtQuarterHours','sunCorrectionOnlyAtQuarterHours',draft.settings.sunCorrectionOnlyAtQuarterHours !== false)}
             ${check('settings.widgetsAdminOnly','widgetsAdminOnly',draft.settings.widgetsAdminOnly)}
             ${check('settings.logging','logging',draft.settings.logging)}
@@ -115,10 +146,21 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
             ${check('settings.usePorchForShading','usePorchForShading',draft.settings.usePorchForShading)}
           </div>
         </section>
+        <section class="panel">${title('sceneSchedule','history')}
+          <div class="editor-grid">
+            ${field('settings.sceneSunElevation','sceneSunElevation',draft.settings.sceneSunElevation,'type="number" min="-90" max="90" step="any" placeholder="0"')}
+            ${field('settings.nightSunElevation','nightSunElevation',draft.settings.nightSunElevation,'type="number" min="-90" max="90" step="any"')}
+          </div>
+          <p class="muted">${escape(t('sceneScheduleHint'))}</p>
+          ${scheduleFields('day')}
+          ${scheduleFields('night')}
+        </section>
         <section class="panel">${title('entities','inputs')}
-          <div class="editor-grid">${Object.entries(entities).map(([key,domain]) =>
+          <div class="editor-grid">${Object.entries(entities).filter(([key]) =>
+            !['daySceneHour','nightSceneHour'].includes(key) || draft.settings[key.replace('Hour','Mode')] === undefined
+          ).map(([key,domain]) =>
             entityField('entities.' + key,key,draft.entities[key],domain,{
-              attributes:`placeholder="${domain}.example" pattern="${domain}[.][a-z0-9_]+" ${required.has(key) ? 'required' : ''}`,
+              attributes:`placeholder="${domain}.example" pattern="${domain}[.][a-z0-9_]+" ${(required.has(key) || key.endsWith('SceneHour')) ? 'required' : ''}`,
               classes:({temperature:'temperature',humidity:'humidity',porchIlluminance:'illuminance',windSpeed:'wind_speed'})[key],
             })).join('')}</div>
         </section>
@@ -136,6 +178,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     for (const details of root.querySelectorAll('details[data-editor-zone]')) {
       detailZones.set(details,draft.zones[Number(details.dataset.editorZone)])
     }
+    validateScheduleInputs()
     updateButtons()
     repaintPreviews()
     if (focus) root.querySelector(focus)?.focus()
@@ -305,6 +348,22 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     if (value === '' || (Array.isArray(value) && !value.length)) delete parent[key]
     else parent[key] = value
     dirty = true
+    if (key === 'daySceneMode' || key === 'nightSceneMode') {
+      const scene = key.replace('SceneMode','')
+      const hours = sceneWindows[scene]
+      if (value === 'time') parent[scene + 'SceneTime'] ??= hours.time
+      if (value === 'solarOffset') {
+        parent[scene + 'SceneSolarEvent'] ??= scene === 'day' ? 'sunrise' : 'sunset'
+        parent[scene + 'SceneOffsetMinutes'] ??= 0
+      }
+      if (value === 'window') {
+        parent[scene + 'SceneEarliest'] ??= hours.earliest
+        parent[scene + 'SceneLatest'] ??= hours.latest
+      }
+      render(`[data-path="${path}"]`)
+      return
+    }
+    if (path.startsWith('settings.') && input.type === 'time') validateScheduleInputs()
     if (['sceneGrouping','isBedroom','outdoor'].includes(key)) {
       render(`[data-path="${path}"]`)
       return

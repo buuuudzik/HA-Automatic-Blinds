@@ -1,3 +1,4 @@
+import {validSceneSchedule} from "./web/scene-schedule.js"
 import {presetIcons} from './web/zone-preset.js'
 import {appearances, movements} from './web/blind-visual.js'
 import {CELLS, MAX_IMAGE_LENGTH, shadeLevels} from './web/solar-grid.js'
@@ -7,7 +8,6 @@ const entityDomains = {
   dayNightScene: 'input_boolean', daySceneHour: 'input_datetime',
   nightSceneHour: 'input_datetime', weather: 'weather', humidity: 'sensor', porchIlluminance: 'sensor', windSpeed: 'sensor',
 }
-const required = new Set(['sunStatus', 'dayNightScene', 'daySceneHour', 'nightSceneHour'])
 const flags = ['widgetsAdminOnly', 'logging', 'notBeforeSun', 'notAfterSun', 'sunCorrectionOnlyAtQuarterHours', 'shadeDirectlyOnDay', 'usePorchForShading']
 const angles = ['azimuthDirection', 'azimuthMinOffset', 'azimuthMaxOffset', 'elevationMin', 'elevationMax']
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -39,6 +39,14 @@ export function validateConfig(config) {
     throw new Error('Configuration requires settings, entities and at least one zone.')
   }
   const {entities, settings, zones} = config
+  const required = new Set(['sunStatus','dayNightScene'])
+  for (const scene of ['day','night']) {
+    if (settings[scene + 'SceneMode'] === undefined) required.add(scene + 'SceneHour')
+    if (!validSceneSchedule(settings,scene)) throw new Error('Invalid ' + scene + ' scene schedule.')
+  }
+  for (const key of ['sceneSunElevation','nightSunElevation']) {
+    if (settings[key] !== undefined && !within(settings[key],-90,90)) throw new Error('Invalid scene sun elevation.')
+  }
   const used = new Set()
   for (const [key, domain] of Object.entries(entityDomains)) {
     const id = entities[key]

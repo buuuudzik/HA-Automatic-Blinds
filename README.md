@@ -1,6 +1,6 @@
 # Automatic Blinds
 
-Home Assistant app for day/night scenes and solar shading. The ingress panel shows live blind positions, the latest decision for each zone, manual locks, control history and diagnostic logs. The interface follows Home Assistant’s language when it supports that language. Choose English, Polish or German in **Settings**, or use Home Assistant’s language automatically.
+Home Assistant app for day/night scenes and solar shading. The ingress panel shows live blind positions, the latest decision for each zone, manual locks, control history and diagnostic logs. The interface follows Home Assistant’s language when it supports that language. Choose your language in **Settings**, or follow Home Assistant automatically. Existing screens use English where a translation is missing.
 
 [![Add Automatic Blinds to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Automatic-Blinds)
 
@@ -93,7 +93,7 @@ Set up a first blind step by step and explore worked examples for office glare, 
 
 ## How it works
 
-- The app checks the scene schedule every minute in Home Assistant’s time zone. Before noon it can switch to day at the configured time or at sunrise. From noon onward it can switch to night at the configured time or at sunset.
+- The app checks the scene schedule every minute in Home Assistant’s time zone. Set an independent [schedule for each scene](#schedule-day-and-night-scenes).
 - A change to the scene helper directly opens or closes the blinds. A zone marked **isBedroom** skips the opening action when the day scene starts.
 - At night, Overview shows a fully closed target. With control enabled, Automatic Blinds checks for blinds that remain open, including after connecting to Home Assistant. It respects automation locks and active manual overrides. Repeated attempts slow down after three requests. A manually locked blind shows the lock deadline and can be returned to night control with **Resume and close**.
 - Solar correction runs during the day, at least 15 minutes after the scene changed and with the sun at least 5° above the horizon. By default it runs at :00, :15, :30 and :45. It checks the zone’s solar geometry, the configured minimum outdoor temperature and the rainy weather state.
@@ -108,11 +108,11 @@ Use **Settings** to create or edit the automation settings, Home Assistant entit
 | Field | Purpose |
 | --- | --- |
 | entities.dayNightScene | An input_boolean with on for day and off for night |
-| entities.daySceneHour, entities.nightSceneHour | Time-only input_datetime helpers |
+| entities.daySceneHour, entities.nightSceneHour | Time-only input_datetime helpers for existing schedules |
 | entities.sunStatus | Sun entity, usually sun.sun |
 | entities.enabledStatus | Optional input_boolean that must also be on for automation to run |
 | entities.temperature, entities.weather | Optional outdoor temperature and weather entities |
-| settings.notAfterSun, settings.notBeforeSun | Allow sunrise or sunset respectively to advance the scene transition |
+| settings.notAfterSun, settings.notBeforeSun | Let the solar threshold advance a transition in existing helper-based schedules |
 | settings.minTemp | Optional shading temperature threshold in the outdoor sensor’s unit |
 | settings.sunCorrectionOnlyAtQuarterHours | Defaults to true. Set to false for solar correction every minute |
 | settings.logging, zones[].logging | Enable verbose decisions globally or override per zone |
@@ -130,6 +130,21 @@ In **Overview**, use **Open all** or **Close all** to move the blinds in one zon
 Use **Overview** to control automation, the day scene, the night scene and solar shading independently for the whole app or for one zone. A global lock also applies to every zone. Global day and night locks also prevent scheduled transitions to their respective scenes. Zone-only locks leave the shared scene helper available to other zones.
 
 Choose **Service**, **Cleaning** or **Other**, then **4 h**, **8 h** or **1 d** to pause all automatic actions in that scope. The panel shows the time remaining, the end time and elapsed progress. Use **End pause** to lift it early. The countdown and permanent switches survive a restart. Automation resumes on the normal schedule after a pause. The app does not replay scene actions skipped during the pause.
+
+## Schedule day and night scenes
+
+Open **Settings → Edit general settings → Day and night schedule**. Choose a mode independently for each scene.
+
+| Mode | When it switches |
+| --- | --- |
+| Fixed time | At the chosen local time. |
+| Sun elevation | When the elevation meets the scene threshold during its allowed hours. |
+| Sun elevation within a time window | When the elevation meets the threshold at or after the earliest time. At the latest time the scene switches even if the threshold was not reached or the sun sensor is unavailable. |
+| Before or after sunrise or sunset | At the calculated event plus the signed offset. For example, choose **Sunset** and **120 minutes** for night two hours after sunset. An event with an offset outside the scene’s allowed hours is skipped. This mode uses the location configured in Home Assistant and the calculated horizon crossing. |
+
+Day transitions are allowed **03:00–13:00** and night transitions **13:30–01:00**, including both endpoints. For night, a time after midnight belongs to the preceding evening. After a restart or reconnection, a due transition can still run within its allowed hours. Existing helper-based schedules keep their original behavior while both scenes use the existing helper mode.
+
+The shared threshold defaults to **0°**. Set it to **−6°** to treat elevations above −6° as day and elevations at or below −6° as night. To use a different elevation for night, fill in **Night elevation override**. An empty field uses the shared threshold. These settings apply to the shared scene for all zones.
 
 ## Stagger day and night scenes
 

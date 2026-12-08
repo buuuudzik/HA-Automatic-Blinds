@@ -1,3 +1,4 @@
+import { sceneDue, sceneTime } from "../web/scene-schedule.js";
 import { shadeDelayMinutes } from "../scene-movement.mjs";
 import { angleDiff, shadeLevels, solarExposure, solarGeometry } from "../web/solar-grid.js";
 import { sunPosition } from "../web/sun-paths.js";
@@ -143,38 +144,33 @@ export class AutomaticBlinds {
     return isStateOn(this.inputs.getEntityStateValue(dayNightScene)) ? "day" : "night";
   }
 
-  /**
-   * Scena przełączana jest raz na zmianę, nie wyliczana co minutę:
-   * - dzień -> noc: po południu, od godziny nocy lub gdy słońce zeszło pod horyzont (notBeforeSun),
-   * - noc -> dzień: przed południem, od godziny dnia lub gdy słońce wzeszło (notAfterSun).
-   * Dzięki temu ręczna zmiana sceny nie jest nadpisywana.
-   */
   getSceneSwitchCommand(): SceneCommand | undefined {
     const { entities, settings } = this.config;
-    const minutes = parseTimeToMinutes(this.time(this.now()))!;
-    const morning = minutes < MORNING_UNTIL_MINUTES;
-    const elevation = this.getSunValue("elevation");
-    const dayStart = parseTimeToMinutes(
-      this.inputs.getEntityStateValue(entities.daySceneHour),
-    );
-    const nightStart = parseTimeToMinutes(
-      this.inputs.getEntityStateValue(entities.nightSceneHour),
-    );
-    const current = this.getScene();
+    const at = this.now();
+    const localTime = this.time(at);
+    const target = this.getScene() === "day" ? "night" : "day";
+    const rawElevation = this.inputs.getEntityAttribute(entities.sunStatus, "elevation");
+    const sunState = this.inputs.getEntityStateValue(entities.sunStatus);
+    const elevation = sunState === "unavailable" || sunState === "unknown" ||
+      rawElevation == null || rawElevation === "" ? undefined : this.getSunValue("elevation");
 
-    let target: Scene | undefined;
-    if (current === "day" && !morning) {
-      const bySun =
-        !!settings.notBeforeSun && elevation !== undefined && elevation <= 0;
-      const byHour = nightStart !== undefined && minutes >= nightStart;
-      if (bySun || byHour) target = "night";
-    } else if (current === "night" && morning) {
-      const bySun =
-        !!settings.notAfterSun && elevation !== undefined && elevation > 0;
-      const byHour = dayStart !== undefined && minutes >= dayStart;
-      if (bySun || byHour) target = "day";
+    if (target === "day" ? settings.daySceneMode : settings.nightSceneMode) {
+      const solarClock = {at,location:this.location,timeZone:this.clock.resolvedOptions().timeZone};
+      if (!sceneDue(settings,target,localTime,elevation,solarClock)) return undefined;
+    } else {
+      // Existing installations keep their time helpers and sunrise/sunset options.
+      const minutes = parseTimeToMinutes(localTime)!;
+      const isDay = target === "day";
+      if (isDay !== (minutes < MORNING_UNTIL_MINUTES)) return undefined;
+      if ((settings.daySceneMode || settings.nightSceneMode) && sceneTime(target,localTime) === undefined) return undefined;
+      const hour = isDay ? entities.daySceneHour : entities.nightSceneHour;
+      const start = hour === undefined ? undefined : parseTimeToMinutes(this.inputs.getEntityStateValue(hour));
+      const threshold = (isDay ? undefined : settings.nightSunElevation) ?? settings.sceneSunElevation ?? 0;
+      const bySun = elevation !== undefined && (isDay
+        ? settings.notAfterSun && elevation > threshold
+        : settings.notBeforeSun && elevation <= threshold);
+      if (!bySun && !(start !== undefined && minutes >= start)) return undefined;
     }
-    if (!target) return undefined;
 
     return {
       topic: "command",

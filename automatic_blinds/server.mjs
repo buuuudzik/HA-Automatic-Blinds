@@ -17,6 +17,7 @@ const appVersion = readFile(new URL('./config.yaml', import.meta.url), 'utf8')
 const assets = new Map([
   ['', ['index.html','text/html']],
   ['app.js', ['app.js','text/javascript']],
+  ['scene-schedule.js', ['scene-schedule.js','text/javascript']],
   ['config-editor.js', ['config-editor.js','text/javascript']],
   ['entity-picker.js', ['entity-picker.js','text/javascript']],
   ...['solar-grid.js','solar-map.js','sun-paths.js','sun-marker.js','solar-schedule.js','conditions-view.js','widget-setup.js','automatic-blinds-cards.js','blind-visual.js','zone-preset.js','photo-converter.js','photo-projection.js'].map(file => [file,[file,'text/javascript']]),

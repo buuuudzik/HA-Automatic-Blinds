@@ -7,6 +7,8 @@ import {once} from 'node:events'
 import {createRuntime} from '../runtime.mjs'
 import {createApp} from '../server.mjs'
 import {sceneGroups} from '../scene-movement.mjs'
+import {validateConfig} from '../configuration.mjs'
+import {sceneDue} from '../web/scene-schedule.js'
 
 const config = JSON.parse(readFileSync(new URL('../../examples/basic.json',import.meta.url)))
 const {entities} = config
@@ -134,6 +136,70 @@ test('scene schedule uses the Home Assistant clock and waits for the helper chan
   assert.equal(calls[1].service_data.position,0)
 })
 
+test('new scene modes use a shared threshold and honor an overnight deadline without sun data',async t => {
+  const {runtime,calls,snapshot,setTime,sceneChange,sensorChange} = fixture(t)
+  const input = structuredClone(config)
+  delete input.entities.daySceneHour
+  delete input.entities.nightSceneHour
+  Object.assign(input.settings,{
+    daySceneMode:'sun', nightSceneMode:'window', sceneSunElevation:-6,
+    nightSceneEarliest:'23:30', nightSceneLatest:'00:30',
+  })
+  setTime(Date.parse('2026-07-12T08:00:00Z'))
+  snapshot({scene:'off',elevation:-6,position:0,extra:[
+    state(entities.sunStatus,'below_horizon',{elevation:-6},Date.parse('2026-07-12T08:00:00Z')),
+  ]})
+  await runtime.import(input)
+  await runtime.arm(true)
+  const sceneCalls = () => calls.filter(call => call.domain === 'input_boolean').map(call => call.service)
+  assert.deepEqual(sceneCalls(),[])
+  sensorChange(entities.sunStatus,'below_horizon',{elevation:-5})
+  await runtime.evaluate()
+  assert.deepEqual(sceneCalls(),['turn_on'])
+  sceneChange('off','on')
+
+  sensorChange(entities.sunStatus,'unavailable',{elevation:-10})
+  setTime(Date.parse('2026-07-12T22:29:00Z'))
+  await runtime.evaluate()
+  assert.deepEqual(sceneCalls(),['turn_on'])
+  setTime(Date.parse('2026-07-12T22:30:00Z'))
+  await runtime.evaluate()
+  assert.deepEqual(sceneCalls(),['turn_on','turn_off'])
+})
+
+test('fixed times and combined windows enforce the day and night boundaries',() => {
+  const input = structuredClone(config)
+  Object.assign(input.settings,{daySceneMode:'time',daySceneTime:'13:00',nightSceneMode:'time',nightSceneTime:'01:00'})
+  assert.doesNotThrow(() => validateConfig(input))
+  assert.equal(sceneDue(input.settings,'day','13:00'),true)
+  assert.equal(sceneDue(input.settings,'day','13:01'),false)
+  assert.equal(sceneDue(input.settings,'night','00:59'),false)
+  assert.equal(sceneDue(input.settings,'night','01:00'),true)
+  assert.equal(sceneDue(input.settings,'night','01:01'),false)
+  for (const [key,value] of [['daySceneTime','02:59'],['daySceneTime','13:01'],['nightSceneTime','13:29'],['nightSceneTime','01:01']]) {
+    assert.throws(() => validateConfig({...input,settings:{...input.settings,[key]:value}}),/scene schedule/)
+  }
+  Object.assign(input.settings,{nightSceneMode:'window',nightSceneEarliest:'23:30',nightSceneLatest:'00:30',sceneSunElevation:-6,nightSunElevation:-9})
+  assert.doesNotThrow(() => validateConfig(input))
+  assert.equal(sceneDue(input.settings,'night','23:29',-10),false)
+  assert.equal(sceneDue(input.settings,'night','23:30',-8),false)
+  assert.equal(sceneDue(input.settings,'night','23:30',-9),true)
+  input.settings.nightSceneLatest = '22:30'
+  assert.throws(() => validateConfig(input),/night scene schedule/)
+})
+
+test('a sunset offset remains due after midnight and uses the correct local evening',() => {
+  const settings = {nightSceneMode:'solarOffset', nightSceneSolarEvent:'sunset', nightSceneOffsetMinutes:240}
+  const location = {latitude:52.23,longitude:21.01}
+  const evaluate = (time,utc) => sceneDue(settings,'night',time,undefined,{
+    at:Date.parse(utc),location,timeZone:'Europe/Warsaw',
+  })
+  assert.equal(evaluate('23:30','2026-07-12T21:30:00Z'),false)
+  assert.equal(evaluate('00:59','2026-07-12T22:59:00Z'),true)
+  assert.equal(evaluate('01:01','2026-07-12T23:01:00Z'),false)
+  assert.equal(sceneDue(settings,'night','00:59',undefined),false)
+})
+
 test('failed service calls are logged and do not clear a later manual lock',async t => {
   const {runtime,snapshot,coverChange,reject,setTime} = fixture(t)
   snapshot()
@@ -174,6 +240,7 @@ test('ingress saves configuration without changing control state and pauses on i
   assert.equal(catalog.some(entity => entity.id === 'button.hidden'),false)
   assert.equal((await fetch(base + '/entity-picker.js')).status,200)
   assert.equal((await fetch(base + '/solar-schedule.js')).status,200)
+  assert.equal((await fetch(base + '/scene-schedule.js')).status,200)
   const monitor = await fetch(base + '/api/conditions')
   assert.equal(monitor.status,200)
   assert.equal((await monitor.json()).forecastState,'missing')

@@ -50,13 +50,29 @@ export type BlindsEntities = {
   sunStatus: string;
   temperature?: string;
   dayNightScene: string; // input_boolean przechowujący scenę; on = dzień, off = noc
-  daySceneHour: string; // input_datetime (HH:MM[:SS])
-  nightSceneHour: string;
+  daySceneHour?: string; // input_datetime (HH:MM[:SS])
+  nightSceneHour?: string;
   weather?: string;
   windSpeed?: string;
 };
 
+type SceneMode = "time" | "sun" | "window" | "solarOffset";
+
 export type BlindsSettings = {
+  daySceneMode?: SceneMode;
+  nightSceneMode?: SceneMode;
+  daySceneTime?: string;
+  nightSceneTime?: string;
+  daySceneEarliest?: string;
+  nightSceneEarliest?: string;
+  daySceneLatest?: string;
+  nightSceneLatest?: string;
+  daySceneSolarEvent?: "sunrise" | "sunset";
+  nightSceneSolarEvent?: "sunrise" | "sunset";
+  daySceneOffsetMinutes?: number;
+  nightSceneOffsetMinutes?: number;
+  sceneSunElevation?: number;
+  nightSunElevation?: number;
   sceneGrouping?: "limited" | "bedroom" | "all";
   sceneMaxConcurrent?: number;
   shadeDirectlyOnDay?: boolean;
