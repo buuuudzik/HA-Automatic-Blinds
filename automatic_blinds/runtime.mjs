@@ -733,14 +733,14 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const enabledId = config?.entities.enabledStatus
       const sceneStateValue = states.get(sceneId)?.state
       const zones = config?.zones.map((zone,index) => {
-        const summary = data.summary?.zones[index]
+        const summary = data.summary?.zones?.[index]
         return {
           id:String(zone.id), name:zone.name, enabled:zone.enabled !== false, manualPreset:zone.manualPreset,
           lock:zoneLock(zone) ?? {}, shade:summary?.shade, reason:summary?.reason ?? summary?.sunInWindow,
           blinds:zone.blinds.map(blind => {
             const state = states.get(blind.entityId)
             const position = state?.attributes?.current_position
-            const decision = summary?.blinds.find(item => item.entityId === blind.entityId)
+            const decision = summary?.blinds?.find(item => item.entityId === blind.entityId)
             return {
               name:blind.name, entityId:blind.entityId, positionInversed:Boolean(blind.positionInversed),
               appearance:blind.appearance, movement:blind.movement, hasDayNightStripes:blind.hasDayNightStripes,

@@ -787,6 +787,8 @@ for (const [index,language] of ['en','pl','de','es','fr','it','pt'].entries()) {
 }
 
 const diagnosticLabels = [
+  ['widgetStatusTimeout','Home Assistant did not respond in time. Retrying…','Home Assistant nie odpowiedział na czas. Ponawiam próbę…','Home Assistant hat nicht rechtzeitig geantwortet. Neuer Versuch …','Home Assistant no respondió a tiempo. Reintentando…','Home Assistant n’a pas répondu à temps. Nouvelle tentative…','Home Assistant non ha risposto in tempo. Nuovo tentativo…','O Home Assistant não respondeu a tempo. A tentar novamente…'],
+  ['widgetStatusUnavailable','Widget status is temporarily unavailable. Retrying…','Stan widżetu jest chwilowo niedostępny. Ponawiam próbę…','Der Widget-Status ist vorübergehend nicht verfügbar. Neuer Versuch …','El estado de la tarjeta no está disponible temporalmente. Reintentando…','L’état de la carte est temporairement indisponible. Nouvelle tentative…','Lo stato della scheda non è al momento disponibile. Nuovo tentativo…','O estado do cartão está temporariamente indisponível. A tentar novamente…'],
   ['presenceSensors','Presence sensors','Czujniki obecności','Anwesenheitssensoren','Sensores de presencia','Capteurs de présence','Sensori di presenza','Sensores de presença'],
   ['invertedPresenceSensors','Invert signals from these sensors','Odwróć sygnał tych czujników','Signale dieser Sensoren umkehren','Invertir la señal de estos sensores','Inverser le signal de ces capteurs','Inverti il segnale di questi sensori','Inverter o sinal destes sensores'],
   ['presenceMinutes','Minimum presence (min)','Minimalny czas obecności (min)','Mindestanwesenheit (Min.)','Presencia mínima (min)','Présence minimale (min)','Presenza minima (min)','Presença mínima (min)'],

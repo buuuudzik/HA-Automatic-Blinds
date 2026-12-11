@@ -1,0 +1,68 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+test('a stalled widget status request times out and recovers on the next poll',async t => {
+  const elements = new Map()
+  t.mock.method(globalThis,'setInterval',() => 0)
+  t.mock.method(globalThis,'clearInterval',() => {})
+  const timer = new Map()
+  t.mock.method(globalThis,'setTimeout',(run,delay) => {
+    const id = Symbol()
+    timer.set(id,{run,delay})
+    return id
+  })
+  t.mock.method(globalThis,'clearTimeout',id => timer.delete(id))
+  const runTimer = delay => {
+    const entry = [...timer].find(([,task]) => task.delay === delay)
+    assert.ok(entry)
+    timer.delete(entry[0])
+    entry[1].run()
+  }
+
+  globalThis.CSSStyleSheet = class {replaceSync() {}}
+  globalThis.HTMLElement = class {
+    isConnected = true
+    attachShadow() {
+      this.shadowRoot = {addEventListener() {},querySelector() {return null}}
+      return this.shadowRoot
+    }
+  }
+  globalThis.customElements = {get:name => elements.get(name), define:(name,element) => elements.set(name,element)}
+  globalThis.window = {}
+  await import('../cards/index.js')
+
+  const Card = elements.get('automatic-blinds')
+  const card = new Card()
+  t.after(() => card.disconnectedCallback())
+  const connection = {}
+  card.hass = {connection,language:'pl',callWS:() => new Promise(() => {})}
+  assert.match(card.shadowRoot.innerHTML,/Wczytywanie stanu widżetu/)
+
+  runTimer(15000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(card.shadowRoot.innerHTML,/Home Assistant nie odpowiedział na czas/)
+
+  const limitedView = {
+    limited:true, connected:true, clockAt:Date.now(), global:{},
+    zones:[{id:'room',name:'Salon',lock:{},blinds:[{name:'Roleta',position:25}]}],
+  }
+  card.hass = {connection,language:'pl',callWS:async () => limitedView}
+  runTimer(5000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(card.shadowRoot.innerHTML,/Roleta 25%/)
+  assert.doesNotMatch(card.shadowRoot.innerHTML,/wyłączon|data-action=/i)
+
+  connection.connected = false
+  card.hass = {connection,language:'pl',callWS:async () => assert.fail('Disconnected transport must not queue a request')}
+  runTimer(5000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(card.shadowRoot.innerHTML,/role="status"/)
+  assert.match(card.shadowRoot.innerHTML,/Roleta 25%/)
+
+  connection.connected = true
+  card.hass = {connection,language:'pl',callWS:async () => ({accessDenied:true,zones:[]})}
+  runTimer(5000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(card.shadowRoot.innerHTML,/Widżety są dostępne tylko dla administratorów/)
+  assert.doesNotMatch(card.shadowRoot.innerHTML,/Roleta 25%/)
+})

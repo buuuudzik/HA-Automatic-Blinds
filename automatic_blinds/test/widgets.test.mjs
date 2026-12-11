@@ -97,6 +97,15 @@ test('dashboard bridge restricts the API to compact status, arming and locks',as
   assert.equal((await call('/api/config')).status,404)
 })
 
+test('widget status keeps configured blinds available even when persisted decisions have no blind summaries',async t => {
+  const temp = await mkdtemp(join(tmpdir(),'ab-widget-summary-'))
+  const file = join(temp,'app.json')
+  await writeFile(file,JSON.stringify({config:example,summary:{zones:[{}]},manualMoves:{}}))
+  const runtime = createRuntime({ha:{connect:() => () => {}},file,consoleLog:() => {}})
+  t.after(async () => {await runtime.stop(); await rm(temp,{recursive:true,force:true})})
+  assert.equal(runtime.widgetView().zones[0].blinds[0].entityId,blind.entityId)
+})
+
 test('display choices are optional and reject unsupported directions',() => {
   const config = structuredClone(example)
   assert.doesNotThrow(() => validateConfig(config))

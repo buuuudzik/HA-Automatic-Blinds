@@ -3,6 +3,8 @@ import {resolveLanguage,translations} from '../web/translations.js'
 import {visualAppearance} from '../web/blind-visual.js'
 
 const clients = new WeakMap()
+const statusTimeout = 15000
+const statusPollInterval = 5000
 const icon = name => `<ha-icon icon="mdi:${name}" aria-hidden="true"></ha-icon>`
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
@@ -10,7 +12,11 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({
 
 function client(hass) {
   const key = hass.connection ?? hass
-  if (clients.has(key)) return clients.get(key)
+  const existing = clients.get(key)
+  if (existing) {
+    existing.hass = hass
+    return existing
+  }
   const listeners = new Set()
   let timer, pending, state, error
   const notify = () => listeners.forEach(listener => listener(state,error))
@@ -22,16 +28,37 @@ function client(hass) {
   }
   async function refresh() {
     if (pending) return pending
-    pending = Promise.resolve().then(() => hass.callWS({type:'automatic_blinds/status'}))
-      .then(publish).catch(failure => {error = failure; notify()})
+    let deadline
+    const timeout = new Promise((_,reject) => {
+      deadline = setTimeout(() => reject({code:'status_timeout'}),statusTimeout)
+    })
+    pending = Promise.race([
+      Promise.resolve().then(() => {
+        if (channel.hass.connection?.connected === false) throw {code:'disconnected'}
+        return channel.hass.callWS({type:'automatic_blinds/status'})
+      }),
+      timeout,
+    ]).then(view => {
+      if (!Array.isArray(view?.zones) || (!view.accessDenied &&
+          (!view.global || view.zones.some(zone => !Array.isArray(zone?.blinds))))) {
+        throw {code:'invalid_status'}
+      }
+      publish(view)
+    }).catch(failure => {
+      error = failure ?? {code:'invalid_status'}
+      if (!['status_timeout','disconnected','automatic_blinds_unavailable'].includes(error.code)) state = undefined
+      notify()
+    })
       .finally(() => {
+        clearTimeout(deadline)
         pending = undefined
         clearTimeout(timer)
-        if (listeners.size) timer = setTimeout(refresh,5000)
+        if (listeners.size) timer = setTimeout(refresh,statusPollInterval)
       })
     return pending
   }
   const channel = {
+    hass,
     subscribe(listener) {
       listeners.add(listener)
       listener(state,error)
@@ -191,7 +218,7 @@ class BlindsCard extends HTMLElement {
 
   #receive(view,error) {
     this.#view = view
-    this.#offset = view ? view.clockAt - Date.now() : 0
+    this.#offset = Number.isFinite(view?.clockAt) ? view.clockAt - Date.now() : 0
     this.#error = error
     this.#render()
   }
@@ -259,16 +286,17 @@ class BlindsCard extends HTMLElement {
     </div>` : ''}${this.#locks(undefined,controls)}
     ${controls ? `<div class="group"><strong>${escape(this.#t('widgetAllSystemBlinds'))}</strong>
       ${this.#coverControls(view.zones.flatMap(zone => zone.blinds),'all')}</div>` : ''}
-    ${!view.helperEnabled ? `<p class="warning">${escape(this.#t('widgetHelperOff'))}</p>` : ''}
+    ${view.helperEnabled === false ? `<p class="warning">${escape(this.#t('widgetHelperOff'))}</p>` : ''}
     ${view.result ? `<p class="muted">${escape(this.#t(view.result))}</p>` : ''}
     ${view.blockedTransition ? `<p class="warning">${escape(view.blockedTransition)}</p>` : ''}
     <div class="zone-list">${view.zones.map(zone => {
       const positions = zone.blinds.filter(blind => Number.isFinite(blind.position))
         .map(blind => `${blind.name} ${blind.position}%`)
-      const blocked = this.#active(zone.lock.pause) || zone.lock.enabled === false || !zone.enabled
+      const paused = this.#active(zone.lock?.pause)
+      const blocked = paused || zone.lock?.enabled === false || zone.enabled === false
       return `<article class="tile"><div class="row split"><h3>${escape(zone.name)}</h3>
         ${positions.length || !zone.blinds.length ? `<span class="muted">${escape(positions.length ? positions.join(' · ') : this.#t('zoneNoBlinds'))}</span>` : ''}</div>
-        ${blocked ? `<span class="pill">${escape(this.#t(this.#active(zone.lock.pause) ? 'paused' : 'disabled'))}</span>` : ''}
+        ${blocked ? `<span class="pill">${escape(this.#t(paused ? 'paused' : 'disabled'))}</span>` : ''}
         ${zone.blinds.length && zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}</article>`
     }).join('') || `<p class="muted">${escape(this.#t('widgetNoZones'))}</p>`}</div>`
   }
@@ -316,13 +344,17 @@ class BlindsCard extends HTMLElement {
     const active = this.shadowRoot.activeElement
     const controls = this.#config.controls !== false && !view?.limited
     const defaultTitle = this.isZone ? zone?.name ?? this.#t('widgetZone') : 'Automatic Blinds'
+    const code = this.#error?.code
+    const message = code === 'unknown_command' ? 'widgetSetupRequired'
+      : code === 'status_timeout' ? 'widgetStatusTimeout'
+      : code === 'disconnected' ? 'disconnected' : 'widgetStatusUnavailable'
+    const warning = this.#error ? `<p class="warning" role="status">${escape(this.#t(message))}</p>
+      ${this.#error.message ? `<small>${escape(this.#error.message)}</small>` : ''}` : ''
     let contents
-    if (this.#error) {
-      contents = `<p class="warning">${escape(this.#t('widgetSetupRequired'))}</p><small>${escape(this.#error.message)}</small>`
-    } else if (view?.accessDenied) {
+    if (view?.accessDenied) {
       contents = `<p class="warning">${escape(this.#t('widgetAdmin'))}</p>`
     } else if (!view) {
-      contents = `<p class="muted">${escape(this.#t('widgetConnecting'))}</p>`
+      contents = warning ? '' : `<p class="muted" role="status">${escape(this.#t('widgetConnecting'))}</p>`
     } else if (this.isZone) {
       contents = zone ? this.#zoneView(zone,controls) : `<p class="warning">${escape(this.#t('widgetZoneMissing'))}</p>`
     } else contents = this.#system(controls)
@@ -332,7 +364,7 @@ class BlindsCard extends HTMLElement {
         <span class="pill">${escape(this.#t(view.connected ? view.limited ? 'widgetReadOnly' : activeState ? 'active' : 'paused' : 'disconnected'))}</span>
         ${zone?.enabled === false ? `<span class="pill">${escape(this.#t('disabled'))}</span>` : ''}
         ${view.scene ? `<span class="pill">${escape(this.#t(view.scene))}</span>` : ''}</div>` : ''}</header>
-      ${contents}${this.#message ? `<p class="warning" role="status">${escape(this.#message)}</p>` : ''}</ha-card>`
+      ${warning}${contents}${this.#message ? `<p class="warning" role="status">${escape(this.#message)}</p>` : ''}</ha-card>`
     if (active?.id === 'reason') this.shadowRoot.querySelector('#reason')?.focus({preventScroll:true})
     if (active?.dataset.action) {
       for (const button of this.shadowRoot.querySelectorAll('button[data-action]')) {
