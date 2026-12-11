@@ -787,6 +787,9 @@ for (const [index,language] of ['en','pl','de','es','fr','it','pt'].entries()) {
 }
 
 const diagnosticLabels = [
+  ['widgetVent','Vent','Rozszczelnij','Lüften','Ventilar','Entrouvrir','Socchiudi','Entreabrir'],
+  ['widgetSunAzimuth','Sun azimuth','Azymut słońca','Sonnenazimut','Acimut solar','Azimut solaire','Azimut solare','Azimute solar'],
+  ['widgetSunElevation','Elevation','Wysokość','Sonnenhöhe','Elevación','Hauteur','Elevazione','Elevação'],
   ['widgetTestConnection','Test card connection','Sprawdź połączenie karty','Kartenverbindung testen','Probar la conexión de la tarjeta','Tester la connexion de la carte','Verifica connessione della scheda','Testar a ligação do cartão'],
   ['widgetConnectionOk','Home Assistant returned the card status.','Home Assistant zwrócił stan karty.','Home Assistant hat den Kartenstatus geliefert.','Home Assistant devolvió el estado de la tarjeta.','Home Assistant a renvoyé l’état de la carte.','Home Assistant ha restituito lo stato della scheda.','O Home Assistant devolveu o estado do cartão.'],
   ['widgetConnectionOffline','The integration responded, but the add-on is disconnected from Home Assistant.','Integracja odpowiedziała, ale dodatek jest rozłączony z Home Assistantem.','Die Integration hat geantwortet, aber das Add-on ist nicht mit Home Assistant verbunden.','La integración respondió, pero el complemento no está conectado a Home Assistant.','L’intégration a répondu, mais le module est déconnecté de Home Assistant.','L’integrazione ha risposto, ma il componente aggiuntivo è scollegato da Home Assistant.','A integração respondeu, mas o suplemento está desligado do Home Assistant.'],

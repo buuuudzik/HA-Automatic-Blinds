@@ -209,7 +209,7 @@ The map plots today’s path and the paths on the dates with the lowest and high
 3. Add the stable URL shown in **Dashboard resource** as a JavaScript module in your dashboard resources.
 4. Copy the YAML for the system card or select a zone in the app to generate its card. Paste the YAML into a manual dashboard card. The app shows a preview of both cards.
 
-The **system card** shows the scene, automation state, global locks and recent zone decisions. It can arm or pause control, request a scene, move all configured covers manually and manage timed pauses. The **zone card** shows live and target positions, zone locks and individual or grouped open, stop and close controls. Manual movements use Home Assistant cover services and respect the configured position convention. These requests act directly on the covers, while the lock switches govern automatic actions.
+The **system card** shows the scene, automation state, global locks and recent zone decisions. It shows each blind’s current position and, for administrators, the sun position and weather readings when configured. Each zone has its own open, close and vent buttons. Vent uses the zone’s custom position when configured and otherwise sets supported blinds to 90% closed. It can arm or pause control, request a scene, move all configured covers manually and manage timed pauses. The **zone card** shows live and target positions, zone locks and individual or grouped open, stop and close controls. Manual movements use Home Assistant cover services and respect the configured position convention. These requests act directly on the covers, while the lock switches govern automatic actions.
 
 ```yaml
 type: custom:automatic-blinds

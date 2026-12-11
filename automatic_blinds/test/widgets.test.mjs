@@ -16,6 +16,8 @@ const ha = {
   connect({snapshot}) {
     snapshot([
       {entity_id:example.entities.dayNightScene,state:'on'},
+      {entity_id:example.entities.sunStatus,state:'above_horizon',attributes:{azimuth:183,elevation:22}},
+      {entity_id:example.entities.weather,state:'cloudy',attributes:{cloud_coverage:70,temperature:50,temperature_unit:'°F'}},
       {entity_id:blind.entityId,state:'open',attributes:{current_position:75,supported_features:15}},
     ],'Europe/Warsaw')
     return () => {}
@@ -87,6 +89,7 @@ test('dashboard bridge restricts the API to compact status, arming and locks',as
   })
   const {value:view} = await call('/view')
   assert.equal(view.zones[0].blinds[0].position,25)
+  assert.deepEqual(view.conditions,{azimuth:183,elevation:22,condition:'cloudy',cloud:70,temperature:10})
   assert.equal(view.zones[0].blinds[0].movement,'split')
   assert.equal(view.zones[0].blinds[0].appearance,'curtain')
   assert.equal(view.config,undefined)

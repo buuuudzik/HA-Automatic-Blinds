@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 import {AutomaticBlinds, MANUAL_LOCK_MS, isSceneCommand, fromDevicePosition, toDevicePosition} from './core.mjs'
-import {createConditionsMonitor,lightAssessment,measuredWind} from './conditions.mjs'
+import {asCelsius,createConditionsMonitor,currentWeather,lightAssessment,measuredWind} from './conditions.mjs'
 import {contactProtection,outdoorProtection,roomPolicies,presenceSensors} from './room-rules.mjs'
 import {coverMovement, isCommandMovement} from './cover-movement.mjs'
 import {exportConfig, validateConfig} from './configuration.mjs'
@@ -732,6 +732,22 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       const sceneId = config?.entities.dayNightScene
       const enabledId = config?.entities.enabledStatus
       const sceneStateValue = states.get(sceneId)?.state
+      let widgetConditions
+      if (connected && config) {
+        const {sunStatus,weather,temperature} = config.entities
+        const sun = states.get(sunStatus)
+        const sky = states.get(weather)
+        const thermometer = states.get(temperature)
+        const weatherReading = currentWeather(sky)
+        const sunReading = sun && !['unknown','unavailable'].includes(sun.state) ? sun.attributes : undefined
+        widgetConditions = {
+          azimuth:Number.isFinite(sunReading?.azimuth) ? sunReading.azimuth : undefined,
+          elevation:Number.isFinite(sunReading?.elevation) ? sunReading.elevation : undefined,
+          ...weatherReading,
+          temperature:asCelsius(thermometer?.state,thermometer?.attributes?.unit_of_measurement) ??
+            (weatherReading.condition ? asCelsius(sky.attributes?.temperature,sky.attributes?.temperature_unit) : undefined),
+        }
+      }
       const zones = config?.zones.map((zone,index) => {
         const summary = data.summary?.zones?.[index]
         return {
@@ -756,7 +772,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         helperEnabled:!enabledId || states.get(enabledId)?.state === 'on',
         scene:sceneState(sceneStateValue) ? sceneStateValue === 'on' ? 'day' : 'night' : null,
         sceneId, latest:data.summary?.at, result:data.summary?.result,
-        blockedTransition:data.summary?.blockedTransition, zones,
+        blockedTransition:data.summary?.blockedTransition, conditions:widgetConditions, zones,
       }
     },
     entityCatalog() {

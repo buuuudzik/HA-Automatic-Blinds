@@ -104,6 +104,7 @@ const scopeButtons = [
   ['shade','lockShade','blinds'],
 ]
 const features = {open:1,close:2,position:4,stop:8}
+const defaultVent = {closedness:90,icon:'blinds'}
 const cardCss = `
   :host {display:block;color:var(--primary-text-color,#182823);--ab-bg:var(--secondary-background-color,#f3f6f3);
     --ab-ink:var(--primary-text-color,#182823);--ab-muted:var(--secondary-text-color,#50645a);
@@ -129,6 +130,13 @@ const cardCss = `
   .group,.zone-list,.covers {display:grid;gap:7px}
   .tile {padding:8px;border-radius:8px;background:var(--ab-bg);min-width:0}
   .cover {display:grid;grid-template-columns:clamp(72px,26%,116px) minmax(0,1fr);align-items:center;gap:9px}
+  .zone-tile {display:grid;gap:7px}
+  .zone-covers {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:7px}
+  .zone-covers .cover {display:grid;grid-template-columns:minmax(0,1fr);align-content:start;
+    gap:4px;background:var(--card-background-color,#fff);border:1px solid var(--ab-line)}
+  .zone-covers blind-visual {width:min(100%,116px);margin-inline:auto}
+  .widget-conditions {display:flex;flex-wrap:wrap;gap:5px 12px;margin:6px 0 10px}
+  .widget-conditions span {display:inline-flex;align-items:center;gap:4px}
   .cover-details {display:grid;gap:4px;min-width:0}
   .cover-controls {grid-column:1 / -1}
   blind-visual {display:block;min-width:0}
@@ -151,7 +159,7 @@ function operation(blind,action,preset) {
     {service:'set_cover_position',position:blind.positionInversed ? 100 - preset.closedness : preset.closedness} : null
   if (canSetPosition) {
     const opening = action === 'open'
-    return {service:'set_cover_position',position:opening === blind.positionInversed ? 100 : 0}
+    return {service:'set_cover_position',position:opening === Boolean(blind.positionInversed) ? 100 : 0}
   }
   return bits & features[action] ? {service:action + '_cover'} : null
 }
@@ -335,27 +343,52 @@ class BlindsCard extends HTMLElement {
     ${view.result ? `<p class="muted">${escape(this.#t(view.result))}</p>` : ''}
     ${view.blockedTransition ? `<p class="warning">${escape(view.blockedTransition)}</p>` : ''}
     <div class="zone-list">${view.zones.map(zone => {
-      const positions = zone.blinds.filter(blind => Number.isFinite(blind.position))
-        .map(blind => `${blind.name} ${blind.position}%`)
       const paused = this.#active(zone.lock?.pause)
       const blocked = paused || zone.lock?.enabled === false || zone.enabled === false
-      return `<article class="tile"><div class="row split"><h3>${escape(zone.name)}</h3>
-        ${positions.length || !zone.blinds.length ? `<span class="muted">${escape(positions.length ? positions.join(' · ') : this.#t('zoneNoBlinds'))}</span>` : ''}</div>
+      return `<article class="tile zone-tile"><div class="row split"><h3>${escape(zone.name)}</h3>
         ${blocked ? `<span class="pill">${escape(this.#t(paused ? 'paused' : 'disabled'))}</span>` : ''}
+        ${!zone.blinds.length ? `<span class="muted">${escape(this.#t('zoneNoBlinds'))}</span>` : ''}</div>
+        ${zone.blinds.length && controls ? this.#coverControls(zone.blinds,'all',zone) : ''}
+        ${zone.blinds.length ? `<div class="zone-covers">${this.#blindTiles(zone.blinds,false,true)}</div>` : ''}
         ${zone.blinds.length && zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}</article>`
     }).join('') || `<p class="muted">${escape(this.#t('widgetNoZones'))}</p>`}</div>`
   }
 
-  #coverControls(blinds,index,preset) {
-    return `<div class="cover-controls" aria-label="${escape(this.#t(index === 'all' ? this.isZone ? 'widgetAllBlinds' : 'widgetAllSystemBlinds' : 'widgetManual'))}">
-      ${['open','stop','close'].map(action =>
-        this.#btn('cover','widget' + action[0].toUpperCase() + action.slice(1),moveIcon(blinds,action),
-          `data-value="${action}" data-cover="${index}" ${!this.#view.connected ||
-            !blinds.some(blind => operation(blind,action)) ? 'disabled' : ''}`)).join('')}
-      ${preset ? `<button type="button" data-action="cover" data-value="preset" data-cover="all"
-        ${this.#busy || this.#demo || this.#error || !this.#view.connected ||
-          !blinds.some(blind => operation(blind,'preset',preset)) ? 'disabled' : ''}>
-        ${icon(presetIcons[presetIcon(preset)])}${escape(preset.name)}</button>` : ''}</div>`
+  #coverControls(blinds,index,zone) {
+    const group = index === 'all'
+    const preset = group && zone ? zone.manualPreset ?? defaultVent : undefined
+    const actions = group && zone && !this.isZone ? ['open','close'] : ['open','stop','close']
+    const attributes = `data-cover="${index}"${zone ? ` data-zone-id="${escape(zone.id)}"` : ''}`
+    const disabled = action => !this.#view.connected ||
+      !blinds.some(blind => operation(blind,action,preset)) ? 'disabled' : ''
+    const label = zone && group ? `${this.#t('widgetAllBlinds')} · ${zone.name}` :
+      this.#t(group ? 'widgetAllSystemBlinds' : 'widgetManual')
+    return `<div class="cover-controls" aria-label="${escape(label)}">
+      ${actions.map(action => this.#btn('cover','widget' + action[0].toUpperCase() + action.slice(1),
+        moveIcon(blinds,action),`data-value="${action}" ${attributes} ${disabled(action)}`)).join('')}
+      ${preset ? `<button type="button" data-action="cover" data-value="preset" ${attributes}
+        title="${escape(preset.closedness)}%" ${this.#busy || this.#demo || this.#error ? 'disabled' : disabled('preset')}>
+        ${icon(presetIcons[presetIcon(preset)])}${escape(this.isZone && zone.manualPreset ? preset.name : this.#t('widgetVent'))}</button>` : ''}</div>`
+  }
+
+  #conditions() {
+    const conditions = this.#view?.conditions
+    if (!conditions || this.#view.limited) return ''
+    const hass = this.#channel?.hass ?? this.#hass
+    const locale = resolveLanguage(this.#config.language,hass?.locale?.language ?? hass?.language)
+    const number = new Intl.NumberFormat(locale,{maximumFractionDigits:1})
+    const weatherState = conditions.condition
+      ? hass?.localize?.('component.weather.entity_component._.state.' + conditions.condition) || this.#t(conditions.condition)
+      : ''
+    const reading = (key,value,unit) => Number.isFinite(value) ? `${this.#t(key)} ${number.format(value)}${unit}` : ''
+    const sun = [reading('widgetSunAzimuth',conditions.azimuth,'°'),reading('widgetSunElevation',conditions.elevation,'°')].filter(Boolean)
+    const weather = [weatherState,
+      reading('temperature',conditions.temperature,' °C'),reading('cloudCoverage',conditions.cloud,'%')].filter(Boolean)
+    if (!sun.length && !weather.length) return ''
+    return `<div class="widget-conditions muted">
+      ${sun.length ? `<span>${icon('white-balance-sunny')}${escape(sun.join(' · '))}</span>` : ''}
+      ${weather.length ? `<span>${icon('weather-partly-cloudy')}${escape(weather.join(' · '))}</span>` : ''}
+    </div>`
   }
 
   #zoneView(zone,controls) {
@@ -367,20 +400,24 @@ class BlindsCard extends HTMLElement {
       ${zone.blinds.length && zone.reason ? `<p class="muted">${escape(this.#t(zone.reason))}</p>` : ''}
       ${!zone.blinds.length ? `<p class="muted">${escape(this.#t('zoneNoBlinds'))}</p>` : ''}
       ${this.#locks(zone,controls)}${controls && zone.blinds.length ? `<div class="group"><strong>${escape(this.#t('widgetAllBlinds'))}</strong>
-        ${this.#coverControls(zone.blinds,'all',zone.manualPreset)}</div>` : ''}
-      <div class="covers">${zone.blinds.map((blind,i) => {
-        const position = blind.position === undefined ? '—' : blind.position + '%'
-        const target = blind.target === undefined ? '—' : blind.target + '%'
-        return `<article class="tile cover">
-          <blind-visual role="img" aria-label="${escape(this.#t('closedness') + ' ' + position)}"
-            appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}"
-            position="${escape(blind.position)}" target="${escape(blind.target)}"></blind-visual>
-          <div class="cover-details"><h3>${escape(blind.name)}</h3>
-            <span class="muted">${escape(this.#t('live'))} ${position}${this.#view.limited ? '' : ` · ${escape(this.#t('target'))} ${target}`}</span>
-            ${blind.status ? `<span class="muted">${escape(this.#t(blind.status))}</span>` : ''}
-            ${blind.reason ? `<p class="muted">${escape(this.#t(blind.reason))}</p>` : ''}
-          </div>${controls ? this.#coverControls([blind],i) : ''}</article>`
-      }).join('')}</div>`
+        ${this.#coverControls(zone.blinds,'all',zone)}</div>` : ''}
+      <div class="covers">${this.#blindTiles(zone.blinds,controls)}</div>`
+  }
+
+  #blindTiles(blinds,controls,compact = false) {
+    return blinds.map((blind,i) => {
+      const position = blind.position === undefined ? '—' : blind.position + '%'
+      const target = blind.target === undefined ? '—' : blind.target + '%'
+      return `<article class="tile cover">
+        <blind-visual role="img" aria-label="${escape(this.#t('closedness') + ' ' + position)}"
+          appearance="${escape(visualAppearance(blind))}" movement="${escape(blind.movement ?? 'top')}"
+          position="${escape(blind.position)}" target="${escape(blind.target)}"></blind-visual>
+        <div class="cover-details"><h3>${escape(blind.name)}</h3>
+          <span class="muted">${escape(this.#t('live'))} ${position}${this.#view.limited ? '' : ` · ${escape(this.#t('target'))} ${target}`}</span>
+          ${!compact && blind.status ? `<span class="muted">${escape(this.#t(blind.status))}</span>` : ''}
+          ${!compact && blind.reason ? `<p class="muted">${escape(this.#t(blind.reason))}</p>` : ''}
+        </div>${controls ? this.#coverControls([blind],i) : ''}</article>`
+    }).join('')
   }
 
   #render() {
@@ -409,11 +446,11 @@ class BlindsCard extends HTMLElement {
         <span class="pill">${escape(this.#t(view.connected ? view.limited ? 'widgetReadOnly' : activeState ? 'active' : 'paused' : 'disconnected'))}</span>
         ${zone?.enabled === false ? `<span class="pill">${escape(this.#t('disabled'))}</span>` : ''}
         ${view.scene ? `<span class="pill">${escape(this.#t(view.scene))}</span>` : ''}</div>` : ''}</header>
-      ${warning}${contents}${this.#message ? `<p class="warning" role="status">${escape(this.#message)}</p>` : ''}</ha-card>`
+      ${warning}${this.#conditions()}${contents}${this.#message ? `<p class="warning" role="status">${escape(this.#message)}</p>` : ''}</ha-card>`
     if (active?.id === 'reason') this.shadowRoot.querySelector('#reason')?.focus({preventScroll:true})
     if (active?.dataset?.action) {
       for (const button of this.shadowRoot.querySelectorAll('button[data-action]')) {
-        if (['action','value','cover'].every(key => button.dataset[key] === active.dataset[key])) {
+        if (['action','value','cover','zoneId'].every(key => button.dataset[key] === active.dataset[key])) {
           button.focus({preventScroll:true})
           break
         }
@@ -436,10 +473,10 @@ class BlindsCard extends HTMLElement {
     timer.querySelector('progress').value = elapsed
   }
 
-  async #action({action,value,cover}) {
+  async #action({action,value,cover,zoneId}) {
     if (this.#busy || this.#demo || this.#error || !this.#view || this.#config.controls === false) return
     const hass = this.#channel?.hass ?? this.#hass
-    if (!hass?.user?.is_admin) return
+    if (!hass?.user?.is_admin || this.#view.limited) return
     const zone = this.#zone()
     this.#busy = true
     this.#message = null
@@ -458,11 +495,14 @@ class BlindsCard extends HTMLElement {
         const change = action === 'flag' ? {feature:value,enabled:scope[value] === false} :
           {hours:Number(value),reason:this.#reason ?? scope.pause?.reason ?? 'service'}
         this.#channel.publish(await control('lock',{zoneId:zone?.id ?? null,...change}))
-      } else if (action === 'cover' && (!this.isZone || zone) && this.#view.connected && ['open','stop','close','preset'].includes(value)) {
-        const blinds = this.isZone ? zone.blinds : this.#view.zones.flatMap(zone => zone.blinds)
+      } else if (action === 'cover' && this.#view.connected && ['open','stop','close','preset'].includes(value)) {
+        const scope = this.isZone ? zone : this.#view.zones.find(item => item.id === zoneId)
+        if ((this.isZone || zoneId !== undefined) && !scope) return
+        const blinds = scope ? scope.blinds : this.#view.zones.flatMap(item => item.blinds)
+        const preset = scope ? scope.manualPreset ?? defaultVent : undefined
         const targets = cover === 'all' ? blinds : blinds.slice(Number(cover),Number(cover) + 1)
         const moves = targets.flatMap(blind => {
-          const command = operation(blind,value,zone?.manualPreset)
+          const command = operation(blind,value,preset)
           if (!command) return []
           const {service,position} = command
           return [hass.callService('cover',service,{
