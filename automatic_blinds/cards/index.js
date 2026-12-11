@@ -174,7 +174,9 @@ class BlindsCard extends HTMLElement {
     this.attachShadow({mode:'open'}).adoptedStyleSheets = [cardSheet]
     this.shadowRoot.addEventListener('click',event => {
       const button = event.target.closest('button[data-action]')
-      if (button && !button.disabled) void this.#action(button.dataset)
+      if (!button || button.disabled) return
+      if (button.dataset.action === 'retry') void this.#channel?.refresh()
+      else void this.#action(button.dataset)
     })
     this.shadowRoot.addEventListener('change',event => {
       if (event.target.id === 'reason') this.#reason = event.target.value
@@ -366,12 +368,15 @@ class BlindsCard extends HTMLElement {
       : code === 'status_timeout' ? 'widgetStatusTimeout'
       : code === 'disconnected' ? 'disconnected' : 'widgetStatusUnavailable'
     const warning = this.#error ? `<p class="warning" role="status">${escape(this.#t(message))}</p>
-      ${this.#error.message ? `<small>${escape(this.#error.message)}</small> ` : ''}<small>v${escape(packageInfo.version)}</small>` : ''
+      <div class="row"><small>v${escape(packageInfo.version)}</small>
+        ${this.#error.message ? `<small>${escape(this.#error.message)}</small>` : ''}
+        ${this.#channel ? `<button type="button" data-action="retry">${icon('refresh')}${escape(this.#t('widgetRetry'))}</button>` : ''}
+      </div>` : ''
     let contents
     if (view?.accessDenied) {
       contents = `<p class="warning">${escape(this.#t('widgetAdmin'))}</p>`
     } else if (!view) {
-      contents = warning ? '' : `<p class="muted" role="status">${escape(this.#t('widgetConnecting'))}</p>`
+      contents = warning ? '' : `<p class="muted" role="status">${escape(this.#t('widgetConnecting'))} <small>v${escape(packageInfo.version)}</small></p>`
     } else if (this.isZone) {
       contents = zone ? this.#zoneView(zone,controls) : `<p class="warning">${escape(this.#t('widgetZoneMissing'))}</p>`
     } else contents = this.#system(controls)

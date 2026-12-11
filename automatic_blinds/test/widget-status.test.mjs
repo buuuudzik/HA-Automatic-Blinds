@@ -24,7 +24,8 @@ test('a stalled widget status request times out and recovers on the next poll',a
   globalThis.HTMLElement = class {
     isConnected = true
     attachShadow() {
-      this.shadowRoot = {addEventListener() {},querySelector() {return null}}
+      const listeners = new Map()
+      this.shadowRoot = {listeners,addEventListener(type,fn) {listeners.set(type,fn)},querySelector() {return null}}
       return this.shadowRoot
     }
   }
@@ -38,6 +39,7 @@ test('a stalled widget status request times out and recovers on the next poll',a
   const connection = {}
   card.hass = {connection,language:'pl',callWS:() => new Promise(() => {})}
   assert.match(card.shadowRoot.innerHTML,/Wczytywanie stanu widżetu/)
+  assert.ok(card.shadowRoot.innerHTML.includes('v' + packageInfo.version))
 
   runTimer(15000)
   await new Promise(resolve => setImmediate(resolve))
@@ -62,7 +64,8 @@ test('a stalled widget status request times out and recovers on the next poll',a
 
   connection.connected = true
   card.hass = {connection,language:'pl',callWS:async () => ({accessDenied:true,zones:[]})}
-  runTimer(5000)
+  assert.match(card.shadowRoot.innerHTML,/data-action="retry"/)
+  card.shadowRoot.listeners.get('click')({target:{closest:() => ({dataset:{action:'retry'}})}})
   await new Promise(resolve => setImmediate(resolve))
   assert.match(card.shadowRoot.innerHTML,/Widżety są dostępne tylko dla administratorów/)
   assert.doesNotMatch(card.shadowRoot.innerHTML,/Roleta 25%/)

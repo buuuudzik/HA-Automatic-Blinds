@@ -55,6 +55,7 @@ export function createWidgetSetup(root,{t,escape,icon,notify}) {
           <h3>${icon('widgets')}${escape(t('widgetResourceTitle'))}</h3>
           <p class="muted">${escape(t('widgetResource'))}</p>
           ${snippet('resource',setup?.resource ?? '')}
+          <p class="muted">${escape(t('widgetReplaceResource'))}</p>
         </article>
       </div>
       ${setupError || setup?.configError ? `<p class="notice" role="status">${escape(setupError ?? setup.configError)}</p>` : ''}

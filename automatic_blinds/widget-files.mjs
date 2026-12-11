@@ -5,7 +5,8 @@ import {fileURLToPath} from 'node:url'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const moduleName = 'automatic-blinds-cards.js'
-const resource = '/local/automatic_blinds/'+moduleName
+const dashboardName = 'dashboard.js'
+const resource = '/local/automatic_blinds/'+dashboardName
 const bundled = join(root,'web',moduleName)
 const integrationFiles = ['__init__.py','manifest.json']
 
@@ -32,6 +33,7 @@ async function widgetFiles(home) {
     {expected:bundle,target:join(directory,'card-'+version+'.js')},
     {expected:Buffer.from(JSON.stringify({version})),target:join(directory,'version.json')},
     {expected:Buffer.from(loader),target:join(directory,moduleName)},
+    {expected:Buffer.from(loader),target:join(directory,dashboardName)},
   ]
 }
 
