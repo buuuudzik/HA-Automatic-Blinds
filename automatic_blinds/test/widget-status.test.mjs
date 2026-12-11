@@ -31,7 +31,7 @@ test('a stalled widget status request times out and recovers on the next poll',a
   }
   globalThis.customElements = {get:name => elements.get(name), define:(name,element) => elements.set(name,element)}
   globalThis.window = {}
-  await import('../cards/index.js')
+  const {readWidgetStatus,widgetErrorLabel} = await import('../cards/index.js')
 
   const Card = elements.get('automatic-blinds')
   const card = new Card()
@@ -95,4 +95,21 @@ test('a stalled widget status request times out and recovers on the next poll',a
   assert.match(lateHost.shadowRoot.innerHTML,/Roleta 25%/)
   assert.doesNotMatch(lateHost.shadowRoot.innerHTML,/Panel nie połączył karty/)
   lateHost.disconnectedCallback()
+
+  const integrated = new Card()
+  integrated.ownerDocument = {querySelector:tag => {
+    assert.equal(tag,'home-assistant')
+    return {hass:{language:'pl',connection:{sendMessagePromise:async ({type}) => {
+      assert.equal(type,'automatic_blinds/status')
+      return limitedView
+    }}}}
+  }}
+  integrated.connectedCallback()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(integrated.shadowRoot.innerHTML,/Roleta 25%/)
+  integrated.disconnectedCallback()
+
+  await assert.rejects(readWidgetStatus({callWS:async () => ({zones:[null],global:{}})}),
+    {code:'invalid_status'})
+  assert.equal(widgetErrorLabel('automatic_blinds_unavailable'),'widgetBridgeUnavailable')
 })

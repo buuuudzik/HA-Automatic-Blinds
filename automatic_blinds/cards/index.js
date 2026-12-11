@@ -11,6 +11,40 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g,char => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
 })[char])
 
+function hasStatusTransport(hass) {
+  return typeof hass?.callWS === 'function' || typeof hass?.connection?.sendMessagePromise === 'function'
+}
+
+function callStatusTransport(hass,message) {
+  return typeof hass.callWS === 'function' ? hass.callWS(message) : hass.connection.sendMessagePromise(message)
+}
+
+export async function readWidgetStatus(hass) {
+  if (!hasStatusTransport(hass)) throw {code:'missing_hass'}
+  if (hass.connection?.connected === false) throw {code:'disconnected'}
+  const message = {type:'automatic_blinds/status'}
+  let deadline
+  try {
+    const view = await Promise.race([
+      Promise.resolve().then(() => callStatusTransport(hass,message)),
+      new Promise((_,reject) => {deadline = setTimeout(() => reject({code:'status_timeout'}),statusTimeout)}),
+    ])
+    if (!Array.isArray(view?.zones) || (!view.accessDenied &&
+        (!view.global || view.zones.some(zone => !Array.isArray(zone?.blinds))))) throw {code:'invalid_status'}
+    return view
+  } finally {
+    clearTimeout(deadline)
+  }
+}
+
+export function widgetErrorLabel(code) {
+  return {
+    unknown_command:'widgetSetupRequired', missing_hass:'widgetStatusMissingHost',
+    status_timeout:'widgetStatusTimeout', disconnected:'disconnected',
+    automatic_blinds_unavailable:'widgetBridgeUnavailable',
+  }[code] ?? 'widgetStatusUnavailable'
+}
+
 function client(hass) {
   const key = hass.connection ?? hass
   const existing = clients.get(key)
@@ -29,29 +63,12 @@ function client(hass) {
   }
   async function refresh() {
     if (pending) return pending
-    let deadline
-    const timeout = new Promise((_,reject) => {
-      deadline = setTimeout(() => reject({code:'status_timeout'}),statusTimeout)
-    })
-    pending = Promise.race([
-      Promise.resolve().then(() => {
-        if (channel.hass.connection?.connected === false) throw {code:'disconnected'}
-        return channel.hass.callWS({type:'automatic_blinds/status'})
-      }),
-      timeout,
-    ]).then(view => {
-      if (!Array.isArray(view?.zones) || (!view.accessDenied &&
-          (!view.global || view.zones.some(zone => !Array.isArray(zone?.blinds))))) {
-        throw {code:'invalid_status'}
-      }
-      publish(view)
-    }).catch(failure => {
+    pending = readWidgetStatus(channel.hass).then(publish).catch(failure => {
       error = failure ?? {code:'invalid_status'}
       if (!['status_timeout','disconnected','automatic_blinds_unavailable'].includes(error.code)) state = undefined
       notify()
     })
       .finally(() => {
-        clearTimeout(deadline)
         pending = undefined
         clearTimeout(timer)
         if (listeners.size) timer = setTimeout(refresh,statusPollInterval)
@@ -222,7 +239,10 @@ class BlindsCard extends HTMLElement {
       },statusTimeout)
     }
     this.#render()
-    this.#tick = setInterval(() => this.#updateTimer(),1000)
+    this.#tick = setInterval(() => {
+      if (!this.#channel) this.#connect()
+      this.#updateTimer()
+    },1000)
   }
 
   disconnectedCallback() {
@@ -241,9 +261,12 @@ class BlindsCard extends HTMLElement {
   }
 
   #connect() {
-    if (!this.isConnected || this.#preview || typeof this.#hass?.callWS !== 'function') return
+    if (!this.isConnected || this.#preview) return
+    const hass = hasStatusTransport(this.#hass) ? this.#hass :
+      this.ownerDocument?.querySelector('home-assistant')?.hass
+    if (!hasStatusTransport(hass)) return
     clearTimeout(this.#hostDeadline)
-    const channel = client(this.#hass)
+    const channel = client(hass)
     if (this.#channel !== channel) {
       this.#unsubscribe?.()
       this.#channel = channel
@@ -252,7 +275,8 @@ class BlindsCard extends HTMLElement {
   }
 
   #t(key) {
-    const language = resolveLanguage(this.#config.language,this.#hass?.locale?.language ?? this.#hass?.language)
+    const hass = this.#channel?.hass ?? this.#hass
+    const language = resolveLanguage(this.#config.language,hass?.locale?.language ?? hass?.language)
     return translations[language][key] ?? key
   }
 
@@ -362,11 +386,7 @@ class BlindsCard extends HTMLElement {
     const active = this.shadowRoot.activeElement
     const controls = this.#config.controls !== false && !view?.limited
     const defaultTitle = this.isZone ? zone?.name ?? this.#t('widgetZone') : 'Automatic Blinds'
-    const code = this.#error?.code
-    const message = code === 'unknown_command' ? 'widgetSetupRequired'
-      : code === 'missing_hass' ? 'widgetStatusMissingHost'
-      : code === 'status_timeout' ? 'widgetStatusTimeout'
-      : code === 'disconnected' ? 'disconnected' : 'widgetStatusUnavailable'
+    const message = widgetErrorLabel(this.#error?.code)
     const warning = this.#error ? `<p class="warning" role="status">${escape(this.#t(message))}</p>
       <div class="row"><small>v${escape(packageInfo.version)}</small>
         ${this.#error.message ? `<small>${escape(this.#error.message)}</small>` : ''}
@@ -388,7 +408,7 @@ class BlindsCard extends HTMLElement {
         ${view.scene ? `<span class="pill">${escape(this.#t(view.scene))}</span>` : ''}</div>` : ''}</header>
       ${warning}${contents}${this.#message ? `<p class="warning" role="status">${escape(this.#message)}</p>` : ''}</ha-card>`
     if (active?.id === 'reason') this.shadowRoot.querySelector('#reason')?.focus({preventScroll:true})
-    if (active?.dataset.action) {
+    if (active?.dataset?.action) {
       for (const button of this.shadowRoot.querySelectorAll('button[data-action]')) {
         if (['action','value','cover'].every(key => button.dataset[key] === active.dataset[key])) {
           button.focus({preventScroll:true})
@@ -415,18 +435,19 @@ class BlindsCard extends HTMLElement {
 
   async #action({action,value,cover}) {
     if (this.#busy || this.#preview || this.#error || !this.#view || this.#config.controls === false) return
-    if (!this.#hass?.user?.is_admin) return
+    const hass = this.#channel?.hass ?? this.#hass
+    if (!hass?.user?.is_admin) return
     const zone = this.#zone()
     this.#busy = true
     this.#message = null
     this.#render()
-    const control = (action,data) => this.#hass.callWS({type:'automatic_blinds/control',action,data})
+    const control = (action,data) => callStatusTransport(hass,{type:'automatic_blinds/control',action,data})
     try {
       if (action === 'arm' && !this.isZone) {
         this.#channel.publish(await control('arm',{armed:!this.#view.armed}))
       } else if (action === 'scene' && !this.isZone && this.#view.connected &&
           this.#view.sceneId && ['day','night'].includes(value)) {
-        await this.#hass.callService('input_boolean',value === 'day' ? 'turn_on' : 'turn_off',{entity_id:this.#view.sceneId})
+        await hass.callService('input_boolean',value === 'day' ? 'turn_on' : 'turn_off',{entity_id:this.#view.sceneId})
         await this.#channel.refresh()
       } else if (action === 'flag' || action === 'timer') {
         if (this.isZone && !zone) return
@@ -441,7 +462,7 @@ class BlindsCard extends HTMLElement {
           const command = operation(blind,value,zone?.manualPreset)
           if (!command) return []
           const {service,position} = command
-          return [this.#hass.callService('cover',service,{
+          return [hass.callService('cover',service,{
             entity_id:blind.entityId,...(position === undefined ? {} : {position}),
           })]
         })

@@ -1,4 +1,4 @@
-import './automatic-blinds-cards.js'
+import {readWidgetStatus,widgetErrorLabel} from './automatic-blinds-cards.js'
 
 async function request(path,method = 'GET') {
   const response = await fetch('./api/widgets/' + path,{
@@ -14,6 +14,7 @@ export function createWidgetSetup(root,{t,escape,icon,notify}) {
   let language
   let setup
   let setupError
+  let connectionResult
   let view
   let zoneId
   let readOnly = false
@@ -50,6 +51,9 @@ export function createWidgetSetup(root,{t,escape,icon,notify}) {
           ${snippet('integration',setup?.entry ?? 'automatic_blinds:')}
           ${button('configure','widgetEnable','add',!setup?.editable || configured !== false || setup.state !== 'current')}
           <p class="muted">${escape(t('widgetRestart'))}</p>
+          ${button('test-connection','widgetTestConnection','connected')}
+          ${connectionResult ? `<p class="muted" role="status">${escape(t(connectionResult.label))}
+            ${connectionResult.detail ? `<small>${escape(connectionResult.detail)}</small>` : ''}</p>` : ''}
         </article>
         <article class="widget-step">
           <h3>${icon('widgets')}${escape(t('widgetResourceTitle'))}</h3>
@@ -136,6 +140,17 @@ export function createWidgetSetup(root,{t,escape,icon,notify}) {
     }
   }
 
+  async function testConnection() {
+    try {
+      let hass
+      try { hass = window.parent.document.querySelector('home-assistant')?.hass } catch {}
+      const status = await readWidgetStatus(hass)
+      return {label:status.accessDenied ? 'widgetAdmin' : status.connected ? 'widgetConnectionOk' : 'widgetConnectionOffline'}
+    } catch (error) {
+      return {label:widgetErrorLabel(error?.code),detail:[error?.code,error?.message].filter(Boolean).join(' · ')}
+    }
+  }
+
   root.addEventListener('change',event => {
     if (event.target.id === 'widget-zone') zoneId = event.target.value
     if (event.target.id === 'widget-read-only') readOnly = event.target.checked
@@ -149,8 +164,11 @@ export function createWidgetSetup(root,{t,escape,icon,notify}) {
     busy = true
     render()
     try {
-      setup = await request(action,'POST')
-      setupError = undefined
+      if (action === 'test-connection') connectionResult = await testConnection()
+      else {
+        setup = await request(action,'POST')
+        setupError = undefined
+      }
     } catch (error) {
       setupError = error.message
     } finally {
