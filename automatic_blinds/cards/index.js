@@ -333,13 +333,15 @@ class BlindsCard extends HTMLElement {
   #system(controls) {
     const view = this.#view
     return `${controls ? `<div class="actions group-top">
-      ${this.#btn('arm',view.armed ? 'pause' : 'enable',view.armed ? 'pause' : 'play')}
+      ${this.#btn('arm',view.armed ? 'pause' : 'enable',view.armed ? 'pause' : 'play',
+        view.automationSwitchAvailable === false ? 'disabled' : '')}
       ${['day','night'].map(scene => this.#btn('scene',scene,scene === 'day' ? 'white-balance-sunny' : 'weather-night',
         `data-value="${scene}" ${!view.connected || !view.scene || view.scene === scene ? 'disabled' : ''}`)).join('')}
     </div>` : ''}${this.#locks(undefined,controls)}
     ${controls ? `<div class="group"><strong>${escape(this.#t('widgetAllSystemBlinds'))}</strong>
       ${this.#coverControls(view.zones.flatMap(zone => zone.blinds),'all')}</div>` : ''}
-    ${view.helperEnabled === false ? `<p class="warning">${escape(this.#t('widgetHelperOff'))}</p>` : ''}
+    ${view.helperEnabled === false ? `<p class="warning">${escape(this.#t(
+      view.automationSwitchAvailable === false ? 'widgetSwitchUnavailable' : 'widgetHelperOff'))}</p>` : ''}
     ${view.result ? `<p class="muted">${escape(this.#t(view.result))}</p>` : ''}
     ${view.blockedTransition ? `<p class="warning">${escape(view.blockedTransition)}</p>` : ''}
     <div class="zone-list">${view.zones.map(zone => {
@@ -484,7 +486,11 @@ class BlindsCard extends HTMLElement {
     const control = (action,data) => callStatusTransport(hass,{type:'automatic_blinds/control',action,data})
     try {
       if (action === 'arm' && !this.isZone) {
-        this.#channel.publish(await control('arm',{armed:!this.#view.armed}))
+        if (this.#view.enabledId) {
+          if (this.#view.automationSwitchAvailable === false) return
+          await hass.callService('input_boolean',this.#view.armed ? 'turn_off' : 'turn_on',{entity_id:this.#view.enabledId})
+          await this.#channel.refresh()
+        } else this.#channel.publish(await control('arm',{armed:!this.#view.armed}))
       } else if (action === 'scene' && !this.isZone && this.#view.connected &&
           this.#view.sceneId && ['day','night'].includes(value)) {
         await hass.callService('input_boolean',value === 'day' ? 'turn_on' : 'turn_off',{entity_id:this.#view.sceneId})

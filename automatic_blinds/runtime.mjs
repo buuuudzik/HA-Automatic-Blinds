@@ -64,6 +64,16 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   let nextRecordExpiry = -Infinity
   let recordsDirty = false
 
+  function automationSwitchAvailable() {
+    const id = config?.entities.enabledStatus
+    return id ? connected && sceneState(states.get(id)?.state) : undefined
+  }
+
+  function isArmed() {
+    const id = config?.entities.enabledStatus
+    return !storageError && (id ? connected && states.get(id)?.state === 'on' : data.armed)
+  }
+
   const conditions = createConditionsMonitor({ha,now,config:() => config,states:() => states,connected:() => connected})
   const configuredBlinds = () => config?.zones.flatMap(zone => zone.blinds.map(blind => ({zone,blind}))) ?? []
   function contactFor(entityId,timestamp) {
@@ -174,7 +184,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   }
 
   function nightCorrectionsFor(epoch,at) {
-    if (!data.armed || epoch === undefined) return new Set()
+    if (!isArmed() || epoch === undefined) return new Set()
     const attempts = new Map()
     for (const entry of data.history) {
       if (entry.nightEpoch !== epoch || !['scene-change','scene-retry','night-recovery','night-manual-expiry','night-resume'].includes(entry.trigger) ||
@@ -218,7 +228,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   }
 
   async function enforceProtections(timestamp) {
-    if (!data.armed) return
+    if (!isArmed()) return
     const wind = windReading()
     const entries = configuredBlinds().flatMap(({zone,blind}) => {
       const contact = contactProtection(zone,blind,states,timestamp)
@@ -272,7 +282,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
 
   function scheduleSceneGroup() {
     clearTimeout(sceneTimer)
-    if (stopped || !connected || !data.armed || !data.scenePlan?.groups.length) return
+    if (stopped || !connected || !isArmed() || !data.scenePlan?.groups.length) return
     sceneTimer = setTimeout(() => enqueue(advanceScenePlan),Math.max(0,data.sceneBusyUntil-now()))
     sceneTimer.unref()
   }
@@ -306,7 +316,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
   async function advanceScenePlan() {
     clearTimeout(sceneTimer)
     const plan = data.scenePlan
-    if (!plan || stopped || !connected || !data.armed || !config) return
+    if (!plan || stopped || !connected || !isArmed() || !config) return
     if (!scenePlanMatches(plan,states.get(config.entities.dayNightScene))) {
       data.scenePlan = null
       save()
@@ -316,7 +326,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       scheduleSceneGroup()
       return
     }
-    while (!stopped && connected && plan.groups.length && data.sceneBusyUntil <= now() &&
+    while (!stopped && connected && isArmed() && plan.groups.length && data.sceneBusyUntil <= now() &&
         scenePlanMatches(plan,states.get(config.entities.dayNightScene))) {
       const timestamp = now()
       const weather = conditions.measured()
@@ -380,7 +390,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       location,solarWeather(weather,timestamp,configuration),
     )
     const commands = scene ? engine.onSceneChange(scene) : force ? engine.previewCurrentScene() : engine.onScheduleEvent()
-    const summary = {...reportValue,armed:data.armed}
+    const summary = {...reportValue,armed:isArmed()}
     const managed = new Map()
     const rules = roomPolicies(configuration,input,weather,timestamp)
     for (const [index,zone] of configuration.zones.entries()) {
@@ -459,7 +469,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     const lightFor = solarWeather(weather,timestamp,configuration).lightFor
     const light = previewZone?.brightnessMin !== undefined && lightFor && !weather.lightOverride ?
       lightAssessment(weather.points,previewZone.brightnessMin,timestamp) : weather.light
-    return {result:summary.result,scene:summary.scene,armed:data.armed,
+    return {result:summary.result,scene:summary.scene,armed:isArmed(),
       weather:{temperature:weather.temperature,wind:weather.wind,lux:weather.lux,cloud:weather.cloud,
         condition:weather.condition,light},
       zones:configuration.zones.flatMap((item,index) => zone && !matchesZone(item) ? [] :
@@ -508,7 +518,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         position:scene ? undefined : payload.data.position,
         scene:scene ? payload.command : undefined,
         reason:scene ? summary.result : decision?.reason,
-        status:data.armed ? 'pending' : 'preview',
+        status:isArmed() ? 'pending' : 'preview',
       }]
     })
     const queued = new Set(data.scenePlan?.groups.flat().map(entry => entry.entityId))
@@ -533,21 +543,21 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       }
       if (!scene && data.history.some(prior => prior.entityId === entityId && prior.target === target &&
           ['accepted','unknown','error'].includes(prior.status) && timestamp - Date.parse(prior.at) < 60_000)) continue
-      if (!data.armed) entry.status = 'preview'
+      if (!isArmed()) entry.status = 'preview'
       if (report && ['pending','preview'].includes(entry.status)) report.status = 'command'
       entries.push(entry)
     }
     summary.commands = entries.length
-    if (data.armed && scene) {
+    if (isArmed() && scene) {
       await queueScene(scene,seenScene,entries,timestamp)
       return
     }
-    const nightEntries = data.armed ? entries.filter(entry => entry.nightEpoch !== undefined) : []
+    const nightEntries = isArmed() ? entries.filter(entry => entry.nightEpoch !== undefined) : []
     if (nightEntries.length) await queueScene('night',seenScene,nightEntries,timestamp)
     const immediate = nightEntries.length ? entries.filter(entry => entry.nightEpoch === undefined) : entries
     for (const entry of immediate) record('history', entry)
     save()
-    if (data.armed) await sendEntries(immediate)
+    if (isArmed()) await sendEntries(immediate)
   }
 
   async function sendEntries(entries) {
@@ -591,7 +601,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
 
   function scheduleManualExpiry() {
     clearTimeout(manualExpiryTimer)
-    if (!connected || !data.armed || states.get(config?.entities.dayNightScene)?.state !== 'off') return
+    if (!connected || !isArmed() || states.get(config?.entities.dayNightScene)?.state !== 'off') return
     const timestamp = now()
     const next = Math.min(...Object.values(data.manualMoves).map(at => at + MANUAL_LOCK_MS).filter(at => at > timestamp))
     if (!Number.isFinite(next)) return
@@ -629,7 +639,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
       enqueue(async () => {
         log('info','app','Connected to Home Assistant')
         save()
-        if (data.armed && (data.scenePlan || nightEpochFor(states.get(config?.entities.dayNightScene)) ||
+        if (isArmed() && (data.scenePlan || nightEpochFor(states.get(config?.entities.dayNightScene)) ||
             hasImmediateRules())) await run('schedule')
       })
     },
@@ -654,7 +664,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
           previous?.attributes?.current_position !== state?.attributes?.current_position
         if (changed) enqueue(async () => {
           if (movement) trackMovement(id,movement)
-          if (data.armed && (nightEpochFor(states.get(config?.entities.dayNightScene)) ||
+          if (isArmed() && (nightEpochFor(states.get(config?.entities.dayNightScene)) ||
               contactFor(id,now())?.open || windFor(id)?.reason === 'windRetractActive')) await run('schedule')
         })
       }
@@ -668,6 +678,14 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
           ['cloud_coverage','wind_speed','wind_gust_speed','wind_speed_unit','unit_of_measurement']
             .some(key => state?.attributes?.[key] !== previous?.attributes?.[key])
         if (windChanged) enqueue(() => run('schedule'))
+      }
+      if (id === config?.entities.enabledStatus && state?.state !== previous?.state) {
+        enqueue(async () => {
+          if (id !== config?.entities.enabledStatus) return
+          scheduleManualExpiry()
+          scheduleSceneGroup()
+          await run('schedule')
+        })
       }
       if (id === config?.entities.dayNightScene) scheduleManualExpiry()
       if (id === config?.entities.dayNightScene && sceneState(old?.state) &&
@@ -717,7 +735,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     data.manualMoves = Object.fromEntries(Object.entries(data.manualMoves).filter(([id]) => blinds.has(id)))
     data.summary = null
     scheduleSceneGroup()
-    log('info','app',pause ? 'Configuration imported. Control paused.' : 'Configuration saved.')
+    log('info','app',pause ? next.entities.enabledStatus ? 'Configuration imported. Control follows the Home Assistant switch.' :
+      'Configuration imported. Control paused.' : 'Configuration saved.')
     save()
     scheduleManualExpiry()
   }
@@ -768,7 +787,8 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         }
       }) ?? []
       return {
-        connected, armed:data.armed, widgetsAdminOnly:config?.settings.widgetsAdminOnly === true, clockAt:now(), timeZone, global:data.locks.global,
+        connected, armed:isArmed(), widgetsAdminOnly:config?.settings.widgetsAdminOnly === true, clockAt:now(), timeZone, global:data.locks.global,
+        enabledId, automationSwitchAvailable:automationSwitchAvailable(),
         helperEnabled:!enabledId || states.get(enabledId)?.state === 'on',
         scene:sceneState(sceneStateValue) ? sceneStateValue === 'on' ? 'day' : 'night' : null,
         sceneId, latest:data.summary?.at, result:data.summary?.result,
@@ -798,7 +818,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         return {entityId:blind.entityId, position:Number.isFinite(value) ? fromDevicePosition(blind,value) : undefined}
       })) ?? []
       return {
-        connected, connectionError, storageError, timeZone, armed:data.armed,
+        connected, connectionError, storageError, timeZone, armed:isArmed(), automationSwitchAvailable:automationSwitchAvailable(),
         locks:data.locks, clockAt:now(),
         contactProtections:config ? configuredBlinds().flatMap(({zone,blind}) => {
           const protection = contactProtection(zone,blind,states,now())
@@ -849,8 +869,17 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
     },
     arm(value) {
       if (typeof value !== 'boolean') throw new Error('Expected a boolean armed value.')
-      return enqueue(() => {
+      return enqueue(async () => {
         if (value && !config) throw new Error('Import a configuration first.')
+        const id = config?.entities.enabledStatus
+        if (id) {
+          const state = states.get(id)?.state
+          if (!automationSwitchAvailable()) throw new Error('Home Assistant automation switch is unavailable.')
+          if ((state === 'on') !== value) {
+            await ha.call('call_service',{domain:'input_boolean',service:value ? 'turn_on' : 'turn_off',target:{entity_id:id}})
+          }
+          return
+        }
         data.armed = value
         log('info','app',value ? 'Control enabled' : 'Control paused')
         save()
@@ -938,7 +967,7 @@ export function createRuntime({ha, file, now = Date.now, consoleLog = console.lo
         }
         log('info','locks',label + ' · ' + message)
         save()
-        if (data.armed && nightEpochFor(states.get(config?.entities.dayNightScene))) return run('schedule')
+        if (isArmed() && nightEpochFor(states.get(config?.entities.dayNightScene))) return run('schedule')
       })
     },
     evaluate() {

@@ -11,6 +11,8 @@ import {validateConfig} from '../configuration.mjs'
 import {sceneDue} from '../web/scene-schedule.js'
 
 const config = JSON.parse(readFileSync(new URL('../../examples/basic.json',import.meta.url)))
+const enabledId = config.entities.enabledStatus
+delete config.entities.enabledStatus
 const {entities} = config
 const cover = config.zones[0].blinds[0].entityId
 const at = Date.parse('2026-07-12T10:15:00Z')
@@ -40,7 +42,7 @@ function fixture(t) {
     rmSync(temp,{recursive:true,force:true})
   })
   const snapshot = ({scene = 'on', position = 100, coverUpdated, sceneUpdated, elevation = 33, extra = []} = {}) => listeners.snapshot([
-    state(entities.dayNightScene,scene,{},sceneUpdated), state(entities.enabledStatus,'on'),
+    state(entities.dayNightScene,scene,{},sceneUpdated), state(enabledId,'on'),
     state(entities.sunStatus,'above_horizon',{azimuth:180,elevation}),
     state(entities.daySceneHour,'07:30:00'), state(entities.nightSceneHour,'21:00:00'),
     state(entities.temperature,'24'), state(entities.weather,'sunny'),
@@ -289,6 +291,48 @@ test('ingress saves configuration without changing control state and pauses on i
   assert.deepEqual(restarted.configuration().config,latest)
   assert.equal((await write('POST',config)).status,200)
   assert.equal(runtime.status().armed,false)
+})
+
+test('a configured Home Assistant helper replaces the persisted main switch',async t => {
+  const {runtime,calls,snapshot,sensorChange,onCall} = fixture(t)
+  const input = structuredClone(config)
+  input.entities.enabledStatus = enabledId
+  snapshot({extra:[state(enabledId,'off')]})
+  await runtime.import(input)
+  assert.equal(runtime.status().armed,false)
+  assert.equal(runtime.widgetView().enabledId,enabledId)
+
+  const helperCalls = () => calls.filter(call => call.target?.entity_id === enabledId)
+  const coverCalls = () => calls.filter(call => call.domain === 'cover')
+  onCall(({domain,service}) => {
+    if (domain === 'input_boolean') sensorChange(enabledId,service === 'turn_on' ? 'on' : 'off')
+  })
+  await runtime.arm(true)
+  assert.equal(runtime.status().armed,true)
+  assert.equal(helperCalls()[0].service,'turn_on')
+  await runtime.evaluate()
+  assert.ok(coverCalls().length > 0)
+
+  await runtime.arm(false)
+  assert.equal(runtime.widgetView().armed,false)
+  assert.equal(helperCalls()[1].service,'turn_off')
+  const before = coverCalls().length
+  await runtime.evaluate()
+  assert.equal(coverCalls().length,before)
+  sensorChange(enabledId,'on')
+  await runtime.evaluate()
+  assert.equal(runtime.status().armed,true)
+  assert.equal(helperCalls().length,2)
+  sensorChange(enabledId,'unavailable')
+  assert.equal(runtime.status().armed,false)
+  assert.equal(runtime.status().automationSwitchAvailable,false)
+  await assert.rejects(runtime.arm(true),/automation switch is unavailable/)
+
+  await runtime.saveSettings({settings:config.settings,entities:config.entities})
+  assert.equal(runtime.status().armed,false)
+  await runtime.arm(true)
+  assert.equal(runtime.status().armed,true)
+  assert.equal(helperCalls().length,2)
 })
 
 test('saving a zone adds or replaces only that zone and preserves current automation state',async t => {
@@ -576,7 +620,7 @@ test('night scene starts with the bedroom and automatically releases the next gr
   const runtime = createRuntime({ha,file:join(temp,'app.json'),now,consoleLog:() => {}})
   t.after(async () => {await runtime.stop();rmSync(temp,{recursive:true,force:true})})
   listeners.snapshot([
-    state(entities.dayNightScene,'on'),state(entities.enabledStatus,'on'),
+    state(entities.dayNightScene,'on'),state(enabledId,'on'),
     state(cover,'open',{current_position:100}),state(bedroom,'open',{current_position:100}),
   ],'Europe/Warsaw')
   await runtime.import(input)
@@ -958,7 +1002,7 @@ test('the expiry timer closes a blind between normal minute checks',async t => {
     connect({snapshot}) {
       snapshot([
         state(entities.dayNightScene,'off',{},night - 60_000),
-        state(entities.enabledStatus,'on'),
+        state(enabledId,'on'),
         state(cover,'open',{current_position:100}),
       ],'Europe/Warsaw')
       return () => {}

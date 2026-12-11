@@ -35,6 +35,7 @@ export async function startWidgetBridge(runtime,home) {
         return send(response,200,runtime.widgetView())
       }
       if (request.method === 'POST' && request.url === '/arm') {
+        if (runtime.widgetView().enabledId) return send(response,409,{error:'Use the Home Assistant automation switch.'})
         await runtime.arm((await body(request)).armed)
         return send(response,200,runtime.widgetView())
       }

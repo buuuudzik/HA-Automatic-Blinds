@@ -71,6 +71,7 @@ test('installer writes a stable resource and versioned assets and registers inte
 test('dashboard bridge restricts the API to compact status, arming and locks',async t => {
   const {temp,runtime} = await fixture(t)
   const config = structuredClone(example)
+  delete config.entities.enabledStatus
   Object.assign(config.zones[0].blinds[0],{appearance:'curtain',movement:'split'})
   await runtime.import(config)
   const bridge = await startWidgetBridge(runtime,temp)

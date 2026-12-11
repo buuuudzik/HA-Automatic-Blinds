@@ -110,7 +110,7 @@ Use **Settings** to create or edit the automation settings, Home Assistant entit
 | entities.dayNightScene | An input_boolean with on for day and off for night |
 | entities.daySceneHour, entities.nightSceneHour | Time-only input_datetime helpers for existing schedules |
 | entities.sunStatus | Sun entity, usually sun.sun |
-| entities.enabledStatus | Optional input_boolean that must also be on for automation to run |
+| entities.enabledStatus | Optional main input_boolean. The app and widget use its current state and their main control buttons change that entity. With no entity configured the add-on uses its own saved switch. |
 | entities.temperature, entities.weather | Optional outdoor temperature and weather entities |
 | settings.notAfterSun, settings.notBeforeSun | Let the solar threshold advance a transition in existing helper-based schedules |
 | settings.minTemp | Optional shading temperature threshold in the outdoor sensor’s unit |

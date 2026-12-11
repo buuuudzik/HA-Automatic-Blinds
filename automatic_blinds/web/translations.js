@@ -787,6 +787,7 @@ for (const [index,language] of ['en','pl','de','es','fr','it','pt'].entries()) {
 }
 
 const diagnosticLabels = [
+  ['widgetSwitchUnavailable','The Home Assistant automation switch is unavailable.','Główny przełącznik automatyki w Home Assistancie jest niedostępny.','Der Hauptschalter für die Automatik ist in Home Assistant nicht verfügbar.','El interruptor principal de automatización no está disponible en Home Assistant.','L’interrupteur principal de l’automatisation est indisponible dans Home Assistant.','L’interruttore principale dell’automazione non è disponibile in Home Assistant.','O interruptor principal da automação está indisponível no Home Assistant.'],
   ['widgetVent','Vent','Rozszczelnij','Lüften','Ventilar','Entrouvrir','Socchiudi','Entreabrir'],
   ['widgetSunAzimuth','Sun azimuth','Azymut słońca','Sonnenazimut','Acimut solar','Azimut solaire','Azimut solare','Azimute solar'],
   ['widgetSunElevation','Elevation','Wysokość','Sonnenhöhe','Elevación','Hauteur','Elevazione','Elevação'],

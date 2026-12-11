@@ -318,7 +318,9 @@ function overview() {
   }).join('')
   return `<section class="panel control"><div><div class="control-title">${heading('control')}${pill(data.armed ? 'active' : 'paused',data.armed ? 'teal' : 'amber')}</div>
     <p class="muted">${escape(t('next'))} · ${escape(date(data.nextEvaluation))}</p></div>
-    ${button('arm',data.armed ? 'pause' : 'enable',data.armed ? 'pause' : 'play')}</section>
+    ${button('arm',data.armed ? 'pause' : 'enable',data.armed ? 'pause' : 'play',
+      data.automationSwitchAvailable === false ? 'disabled' : '')}</section>
+    ${data.automationSwitchAvailable === false ? `<p class="notice">${escape(t('widgetSwitchUnavailable'))}</p>` : ''}
     <div class="panel global-controls">${lockPanel()}</div>
     ${!['on','off'].includes(scene) ? `<p class="notice">${escape(t('sceneUnavailable'))}</p>` : ''}
     <div class="metrics">${card('scene',t(scene === 'on' ? 'day' : scene === 'off' ? 'night' : 'missing'),scene === 'off' ? 'moon' : 'sun')}

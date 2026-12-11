@@ -148,9 +148,9 @@ test('a stalled widget status request times out and recovers on the next poll',a
     {name:'Kuchnia',entityId:'cover.kitchen',position:0,supportedFeatures:4},
   ]}
   system.hass = {language:'pl',user:{is_admin:true},
-    callWS:async () => ({connected:true,global:{},zones:[living,kitchen],
+    callWS:async () => ({connected:true,global:{},zones:[living,kitchen],enabledId:'input_boolean.auto_blinds',armed:true,
       conditions:{azimuth:180,elevation:21,condition:'cloudy',cloud:80,temperature:2.5}}),
-    callService:async (_domain,service,data) => actions.push([service,data.entity_id,data.position]),
+    callService:async (domain,service,data) => actions.push([domain,service,data.entity_id,data.position]),
   }
   await new Promise(resolve => setImmediate(resolve))
   assert.match(system.shadowRoot.innerHTML,/<blind-visual[^>]*position="15"/)
@@ -165,11 +165,14 @@ test('a stalled widget status request times out and recovers on the next poll',a
   await move('preset','living')
   await move('preset','kitchen')
   await move('open','missing')
+  system.shadowRoot.listeners.get('click')({target:{closest:() => ({dataset:{action:'arm'}})}})
+  await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(actions,[
-    ['set_cover_position','cover.left',0],['set_cover_position','cover.right',100],
-    ['set_cover_position','cover.left',100],['set_cover_position','cover.right',0],
-    ['set_cover_position','cover.left',90],['set_cover_position','cover.right',10],
-    ['set_cover_position','cover.kitchen',83],
+    ['cover','set_cover_position','cover.left',0],['cover','set_cover_position','cover.right',100],
+    ['cover','set_cover_position','cover.left',100],['cover','set_cover_position','cover.right',0],
+    ['cover','set_cover_position','cover.left',90],['cover','set_cover_position','cover.right',10],
+    ['cover','set_cover_position','cover.kitchen',83],
+    ['input_boolean','turn_off','input_boolean.auto_blinds',undefined],
   ])
   system.disconnectedCallback()
 
