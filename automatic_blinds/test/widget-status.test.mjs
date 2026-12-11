@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import packageInfo from '../package.json' with {type:'json'}
 
 test('a stalled widget status request times out and recovers on the next poll',async t => {
   const elements = new Map()
@@ -65,4 +66,30 @@ test('a stalled widget status request times out and recovers on the next poll',a
   await new Promise(resolve => setImmediate(resolve))
   assert.match(card.shadowRoot.innerHTML,/Widżety są dostępne tylko dla administratorów/)
   assert.doesNotMatch(card.shadowRoot.innerHTML,/Roleta 25%/)
+
+  card.disconnectedCallback()
+  const upgraded = new Card()
+  Object.defineProperty(upgraded,'hass',{configurable:true,value:{
+    language:'pl',callWS:async ({type}) => {
+      assert.equal(type,'automatic_blinds/status')
+      return limitedView
+    },
+  }})
+  upgraded.connectedCallback()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(Object.hasOwn(upgraded,'hass'),false)
+  assert.match(upgraded.shadowRoot.innerHTML,/Roleta 25%/)
+  upgraded.disconnectedCallback()
+
+  const lateHost = new Card()
+  lateHost.setConfig({language:'pl'})
+  lateHost.connectedCallback()
+  runTimer(15000)
+  assert.match(lateHost.shadowRoot.innerHTML,/Panel nie połączył karty/)
+  assert.ok(lateHost.shadowRoot.innerHTML.includes('v' + packageInfo.version))
+  lateHost.hass = {language:'pl',callWS:async () => limitedView}
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(lateHost.shadowRoot.innerHTML,/Roleta 25%/)
+  assert.doesNotMatch(lateHost.shadowRoot.innerHTML,/Panel nie połączył karty/)
+  lateHost.disconnectedCallback()
 })

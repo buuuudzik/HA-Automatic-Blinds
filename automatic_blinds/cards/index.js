@@ -1,6 +1,7 @@
 import {presetIcon, presetIcons} from '../web/zone-preset.js'
 import {resolveLanguage,translations} from '../web/translations.js'
 import {visualAppearance} from '../web/blind-visual.js'
+import packageInfo from '../package.json' with {type:'json'}
 
 const clients = new WeakMap()
 const statusTimeout = 15000
@@ -165,6 +166,7 @@ class BlindsCard extends HTMLElement {
   #preview = false
   #reason
   #tick
+  #hostDeadline
   #offset = 0
 
   constructor() {
@@ -199,12 +201,24 @@ class BlindsCard extends HTMLElement {
 
   set preview({view,language}) {
     this.#preview = true
+    clearTimeout(this.#hostDeadline)
     this.#config = {...this.#config, language}
     this.#receive(view)
   }
 
   connectedCallback() {
+    // A card created before its module loaded can have its own hass property.
+    if (Object.hasOwn(this,'hass')) {
+      const hass = this.hass
+      delete this.hass
+      this.hass = hass
+    }
     this.#connect()
+    if (!this.#channel && !this.#preview) {
+      this.#hostDeadline = setTimeout(() => {
+        this.#receive(undefined,{code:'missing_hass'})
+      },statusTimeout)
+    }
     this.#render()
     this.#tick = setInterval(() => this.#updateTimer(),1000)
   }
@@ -214,6 +228,7 @@ class BlindsCard extends HTMLElement {
     this.#unsubscribe = undefined
     this.#channel = undefined
     clearInterval(this.#tick)
+    clearTimeout(this.#hostDeadline)
   }
 
   #receive(view,error) {
@@ -224,7 +239,8 @@ class BlindsCard extends HTMLElement {
   }
 
   #connect() {
-    if (!this.isConnected || this.#preview || !this.#hass) return
+    if (!this.isConnected || this.#preview || typeof this.#hass?.callWS !== 'function') return
+    clearTimeout(this.#hostDeadline)
     const channel = client(this.#hass)
     if (this.#channel !== channel) {
       this.#unsubscribe?.()
@@ -346,10 +362,11 @@ class BlindsCard extends HTMLElement {
     const defaultTitle = this.isZone ? zone?.name ?? this.#t('widgetZone') : 'Automatic Blinds'
     const code = this.#error?.code
     const message = code === 'unknown_command' ? 'widgetSetupRequired'
+      : code === 'missing_hass' ? 'widgetStatusMissingHost'
       : code === 'status_timeout' ? 'widgetStatusTimeout'
       : code === 'disconnected' ? 'disconnected' : 'widgetStatusUnavailable'
     const warning = this.#error ? `<p class="warning" role="status">${escape(this.#t(message))}</p>
-      ${this.#error.message ? `<small>${escape(this.#error.message)}</small>` : ''}` : ''
+      ${this.#error.message ? `<small>${escape(this.#error.message)}</small> ` : ''}<small>v${escape(packageInfo.version)}</small>` : ''
     let contents
     if (view?.accessDenied) {
       contents = `<p class="warning">${escape(this.#t('widgetAdmin'))}</p>`
@@ -359,7 +376,7 @@ class BlindsCard extends HTMLElement {
       contents = zone ? this.#zoneView(zone,controls) : `<p class="warning">${escape(this.#t('widgetZoneMissing'))}</p>`
     } else contents = this.#system(controls)
     const activeState = view?.armed && view.global.enabled !== false && !this.#active(view.global.pause)
-    this.shadowRoot.innerHTML = `<ha-card><header><h2>${escape(this.#config.title ?? defaultTitle)}</h2>
+    this.shadowRoot.innerHTML = `<ha-card><header><h2 title="Automatic Blinds v${escape(packageInfo.version)}">${escape(this.#config.title ?? defaultTitle)}</h2>
       ${view && !view.accessDenied ? `<div class="pills">
         <span class="pill">${escape(this.#t(view.connected ? view.limited ? 'widgetReadOnly' : activeState ? 'active' : 'paused' : 'disconnected'))}</span>
         ${zone?.enabled === false ? `<span class="pill">${escape(this.#t('disabled'))}</span>` : ''}
