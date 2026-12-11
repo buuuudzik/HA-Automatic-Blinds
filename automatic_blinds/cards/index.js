@@ -180,7 +180,7 @@ class BlindsCard extends HTMLElement {
   #error
   #message
   #busy = false
-  #preview = false
+  #demo = false
   #reason
   #tick
   #hostDeadline
@@ -218,10 +218,13 @@ class BlindsCard extends HTMLElement {
     this.#connect()
   }
 
-  set preview({view,language}) {
-    this.#preview = true
+  showDemo(view,language) {
+    this.#demo = true
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    this.#channel = undefined
     clearTimeout(this.#hostDeadline)
-    this.#config = {...this.#config, language}
+    this.#config = {...this.#config,language}
     this.#receive(view)
   }
 
@@ -233,7 +236,7 @@ class BlindsCard extends HTMLElement {
       this.hass = hass
     }
     this.#connect()
-    if (!this.#channel && !this.#preview) {
+    if (!this.#channel && !this.#demo) {
       this.#hostDeadline = setTimeout(() => {
         this.#receive(undefined,{code:'missing_hass'})
       },statusTimeout)
@@ -261,7 +264,7 @@ class BlindsCard extends HTMLElement {
   }
 
   #connect() {
-    if (!this.isConnected || this.#preview) return
+    if (!this.isConnected || this.#demo) return
     const hass = hasStatusTransport(this.#hass) ? this.#hass :
       this.ownerDocument?.querySelector('home-assistant')?.hass
     if (!hasStatusTransport(hass)) return
@@ -282,7 +285,7 @@ class BlindsCard extends HTMLElement {
 
   #btn(action,key,symbol,attributes = '') {
     return `<button type="button" data-action="${action}" ${attributes}
-      ${this.#busy || this.#preview || this.#error ? 'disabled' : ''}>${icon(symbol)}${escape(this.#t(key))}</button>`
+      ${this.#busy || this.#demo || this.#error ? 'disabled' : ''}>${icon(symbol)}${escape(this.#t(key))}</button>`
   }
 
   #zone() {
@@ -308,7 +311,7 @@ class BlindsCard extends HTMLElement {
     return `<section class="group" aria-label="${escape(this.#t(this.isZone ? 'zoneLocks' : 'globalLocks'))}">
       <div class="actions">${toggles}</div>
       ${controls ? `<div class="actions"><label><span class="muted">${escape(this.#t('temporaryPause'))}</span>
-        <select id="reason" ${this.#preview || this.#busy ? 'disabled' : ''}>
+        <select id="reason" ${this.#demo || this.#busy ? 'disabled' : ''}>
           ${['service','cleaning','other'].map(reason =>
             `<option value="${reason}" ${reason === chosen ? 'selected' : ''}>${escape(this.#t('pause-' + reason))}</option>`).join('')}
         </select></label>${durations}</div>` : ''}
@@ -350,7 +353,7 @@ class BlindsCard extends HTMLElement {
           `data-value="${action}" data-cover="${index}" ${!this.#view.connected ||
             !blinds.some(blind => operation(blind,action)) ? 'disabled' : ''}`)).join('')}
       ${preset ? `<button type="button" data-action="cover" data-value="preset" data-cover="all"
-        ${this.#busy || this.#preview || this.#error || !this.#view.connected ||
+        ${this.#busy || this.#demo || this.#error || !this.#view.connected ||
           !blinds.some(blind => operation(blind,'preset',preset)) ? 'disabled' : ''}>
         ${icon(presetIcons[presetIcon(preset)])}${escape(preset.name)}</button>` : ''}</div>`
   }
@@ -434,7 +437,7 @@ class BlindsCard extends HTMLElement {
   }
 
   async #action({action,value,cover}) {
-    if (this.#busy || this.#preview || this.#error || !this.#view || this.#config.controls === false) return
+    if (this.#busy || this.#demo || this.#error || !this.#view || this.#config.controls === false) return
     const hass = this.#channel?.hass ?? this.#hass
     if (!hass?.user?.is_admin) return
     const zone = this.#zone()

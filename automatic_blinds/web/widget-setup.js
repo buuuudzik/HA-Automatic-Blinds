@@ -86,12 +86,12 @@ export function createWidgetSetup(root,{t,escape,icon,notify}) {
     const system = root.querySelector('#widget-system-preview')
     if (system) {
       system.setConfig({controls:!readOnly})
-      system.preview = {view,language}
+      system.showDemo(view,language)
     }
     const zone = root.querySelector('#widget-zone-preview')
     if (zone) {
       zone.setConfig({zone_id:zoneId,controls:!readOnly})
-      zone.preview = {view,language}
+      zone.showDemo(view,language)
     }
     if (focus?.id) root.querySelector('#' + focus.id)?.focus({preventScroll:true})
     if (focus?.dataset.widget) root.querySelector(`[data-widget="${focus.dataset.widget}"]`)?.focus({preventScroll:true})

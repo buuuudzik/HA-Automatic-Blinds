@@ -109,6 +109,35 @@ test('a stalled widget status request times out and recovers on the next poll',a
   assert.match(integrated.shadowRoot.innerHTML,/Roleta 25%/)
   integrated.disconnectedCallback()
 
+  // Lovelace supplies hass and its boolean preview flag before appending the card.
+  for (const preview of [false,true]) {
+    const dashboard = new Card()
+    dashboard.isConnected = false
+    dashboard.setConfig({language:'pl'})
+    let calls = 0
+    dashboard.hass = {language:'pl',callWS:async () => {
+      calls++
+      return limitedView
+    }}
+    dashboard.preview = preview
+    dashboard.isConnected = true
+    dashboard.connectedCallback()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(calls,1)
+    assert.match(dashboard.shadowRoot.innerHTML,/Roleta 25%/)
+    dashboard.preview = !preview
+    assert.match(dashboard.shadowRoot.innerHTML,/Roleta 25%/)
+    dashboard.disconnectedCallback()
+  }
+
+  const demo = new Card()
+  demo.showDemo(limitedView,'pl')
+  demo.hass = {callWS:async () => assert.fail('Demo must not query Home Assistant')}
+  demo.connectedCallback()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(demo.shadowRoot.innerHTML,/Roleta 25%/)
+  demo.disconnectedCallback()
+
   await assert.rejects(readWidgetStatus({callWS:async () => ({zones:[null],global:{}})}),
     {code:'invalid_status'})
   assert.equal(widgetErrorLabel('automatic_blinds_unavailable'),'widgetBridgeUnavailable')
