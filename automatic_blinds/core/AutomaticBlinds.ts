@@ -81,7 +81,7 @@ type ControlLocks = {
 };
 type Gate = { result: string; reason: string };
 type SolarLocation = {latitude:number; longitude:number};
-type ZoneWeather = {temperature?:number; lux?:number; wind?:number; lightFor?:(threshold:number) => string};
+type ZoneWeather = {temperature?:number; lux?:number; wind?:number; cloud?:number; condition?:string; lightFor?:(threshold:number) => string};
 type SolarDecision = {shade:boolean; reason:string; level?:number; hold?:string};
 
 export class AutomaticBlinds {
@@ -111,6 +111,10 @@ export class AutomaticBlinds {
 
   onScheduleEvent(): Command[] {
     return this.evaluate("schedule");
+  }
+
+  previewCurrentScene(): Command[] {
+    return this.evaluate("schedule",true);
   }
 
   onSceneChange(scene: Scene): Command[] {
@@ -408,7 +412,7 @@ export class AutomaticBlinds {
   }
 
   /** Powód, dla którego korekta słońcem nie może teraz zmieniać rolet (undefined = może) */
-  private getSunGate(at = this.now()): Gate | undefined {
+  private getSunGate(at = this.now(), ignoreCadence = false): Gate | undefined {
     if (!this.isEnabled()) {
       return { result: "disabled", reason: "automation disabled" };
     }
@@ -421,7 +425,7 @@ export class AutomaticBlinds {
 
     const lock = this.lockGate(this.locks.global,"Global","shade");
     if (lock) return lock;
-    if (!this.isSunCorrectionTime(at)) {
+    if (!ignoreCadence && !this.isSunCorrectionTime(at)) {
       return {
         result: "waiting for quarter hour",
         reason: "solar correction only at :00, :15, :30, :45",
@@ -441,8 +445,8 @@ export class AutomaticBlinds {
     }
   }
 
-  private evaluate(trigger: "init" | "schedule"): Command[] {
-    const candidate = this.isEnabled() ? this.getSceneSwitchCommand() : undefined;
+  private evaluate(trigger: "init" | "schedule", preview = false): Command[] {
+    const candidate = !preview && this.isEnabled() ? this.getSceneSwitchCommand() : undefined;
     const target = candidate?.payload.command === "on" ? "day" : "night";
     const transitionLock = candidate && this.lockGate(this.locks.global,"Global",target);
     const switchCommand = transitionLock ? undefined : candidate;
@@ -452,7 +456,7 @@ export class AutomaticBlinds {
           reason: `switching scene to ${switchCommand.payload.command === "on" ? "day" : "night"} - blinds move after the scene changes`,
         }
       : undefined;
-    const gate = sceneGate ?? this.getSunGate();
+    const gate = sceneGate ?? this.getSunGate(this.now(),preview);
     const lowSun = this.sunElevationGate(MIN_SUN_ELEVATION);
     const belowHorizon = this.sunElevationGate(0);
     const night = this.getScene() === "night" || switchCommand?.payload.command === "off";
@@ -666,9 +670,9 @@ export class AutomaticBlinds {
       if (temperature === undefined) return "zoneTemperatureMissing";
       if (temperature < zone.temperatureMin) return "zoneTemperatureBelow";
     } else if (settings.minTemp !== undefined) {
-      const temp = entities.temperature
+      const temp = this.zoneWeather?.temperature ?? (entities.temperature
         ? this.inputs.getEntityNumberValue(entities.temperature)
-        : undefined;
+        : undefined);
       if (temp === undefined)
         return "temperature unavailable";
       if (temp < settings.minTemp) {
@@ -676,10 +680,16 @@ export class AutomaticBlinds {
       }
     }
 
+    if (zone.cloudMax !== undefined) {
+      const cloud = this.zoneWeather?.cloud;
+      if (cloud === undefined) return "cloudMissing";
+      if (cloud > zone.cloudMax) return "cloudAbove";
+    }
     if (zone.windMax !== undefined && this.zoneWeather?.wind !== undefined && this.zoneWeather.wind >= zone.windMax) {
       return "zoneWindAbove";
     }
-    if (entities.weather && this.inputs.getEntityStateValue(entities.weather) === "rainy") {
+    if (["rainy","pouring","lightning-rainy"].includes(this.zoneWeather?.condition ??
+        (entities.weather ? this.inputs.getEntityStateValue(entities.weather) ?? "" : ""))) {
       return "rain detected";
     }
   }
@@ -708,7 +718,7 @@ export class AutomaticBlinds {
     const weatherGate = this.shadingWeatherGate(zone);
     if (weatherGate) {
       if (!decision.shade) return decision;
-      return {shade:false,reason:weatherGate,...(weatherGate === "zoneTemperatureMissing" ? {hold:weatherGate} : {})};
+      return {shade:false,reason:weatherGate,...(["zoneTemperatureMissing","cloudMissing"].includes(weatherGate) ? {hold:weatherGate} : {})};
     }
     const minutes = zone.behaviour === "lazy" ? 30 : zone.behaviour === "normal" ? 15 : 0;
     if (!minutes || !this.location) return decision;

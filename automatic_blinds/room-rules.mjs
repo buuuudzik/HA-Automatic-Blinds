@@ -24,21 +24,47 @@ export function contactProtection(zone,blind,states,at) {
     contacts.find(contact => contact.reason === 'contactUnknown')
 }
 
-export function roomPolicies(config,states,weather) {
+export function presenceSensors(zone) {
+  return zone.presenceSensors ?? (zone.presenceSensor ? [zone.presenceSensor] : [])
+}
+
+function roomPresence(zone,states,at) {
+  const sensors = presenceSensors(zone).map(id => {
+    const entity = states.get(id)
+    let state = entity?.state
+    if (/^(person|device_tracker)\./.test(id) && state && !['unknown','unavailable'].includes(state)) {
+      state = state === 'home' ? 'on' : 'off'
+    }
+    if (zone.invertedPresenceSensors?.includes(id) && ['on','off'].includes(state)) {
+      state = state === 'on' ? 'off' : 'on'
+    }
+    return {state,changedAt:Date.parse(entity?.last_changed)}
+  })
+  const active = sensors.filter(sensor => sensor.state === 'on')
+  const absent = sensors.length > 0 && sensors.every(sensor => sensor.state === 'off')
+  const presence = active.length ? 'on' : absent ? 'off' : undefined
+  const minutes = presence === 'on' ? zone.presenceMinutes : zone.absenceMinutes
+  if (!presence || !minutes) return {presence}
+  const timestamps = (active.length ? active : sensors).map(sensor => sensor.changedAt)
+    .filter(timestamp => timestamp <= at)
+  if (!timestamps.length || (absent && timestamps.length !== sensors.length)) return {presence,pending:true}
+  const until = (active.length ? Math.min(...timestamps) : Math.max(...timestamps)) + minutes*MINUTE
+  return {presence,pending:until > at,until:until > at ? until : undefined}
+}
+
+export function roomPolicies(config,states,weather,at) {
   return new Map((config?.zones ?? []).flatMap(zone => {
-    if (!zone.presenceSensor && !zone.indoorTemperature) return []
-    const rawPresence = states.get(zone.presenceSensor)?.state
-    const locationTracker = /^(person|device_tracker)\./.test(zone.presenceSensor ?? '')
-    const presence = locationTracker && rawPresence && !['unknown','unavailable'].includes(rawPresence) ?
-      rawPresence === 'home' ? 'on' : 'off' : rawPresence
+    if (!presenceSensors(zone).length && !zone.indoorTemperature) return []
+    const {presence,pending,until} = roomPresence(zone,states,at)
     const indoor = states.get(zone.indoorTemperature)
     const temperature = asCelsius(indoor?.state,indoor?.attributes?.unit_of_measurement)
     const action = presence === 'on' ? zone.whenPresent : presence === 'off' ? zone.whenAbsent : undefined
-    const base = {presence,temperature,action}
+    const base = {presence,temperature,action,until}
     const elevation = states.get(config.entities.sunStatus)?.attributes?.elevation
     const hasAction = [zone.whenPresent,zone.whenAbsent].some(value => value && value !== 'auto')
     const policy = (() => {
       if (!['on','off'].includes(presence)) return hasAction ? {hold:true,reason:'presenceUnknown'} : {}
+      if (pending) return hasAction ? {hold:true,reason:presence === 'on' ? 'presencePending' : 'absencePending'} : {}
       if (action === 'hold') return {hold:true,reason:'presenceHold'}
       if (action === 'open' || action === 'close') return {target:action === 'open' ? 0 : 100,reason:action === 'open' ? 'presenceOpen' : 'presenceClose'}
       if (action !== 'winter') return {}

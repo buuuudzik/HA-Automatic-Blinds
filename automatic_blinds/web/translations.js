@@ -785,3 +785,25 @@ for (const [index,language] of ['en','pl','de','es','fr','it','pt'].entries()) {
   translations[language] ??= {...translations.en}
   for (const [key,...values] of sceneLabels) translations[language][key] = values[index]
 }
+
+const diagnosticLabels = [
+  ['presenceSensors','Presence sensors','Czujniki obecności','Anwesenheitssensoren','Sensores de presencia','Capteurs de présence','Sensori di presenza','Sensores de presença'],
+  ['invertedPresenceSensors','Invert signals from these sensors','Odwróć sygnał tych czujników','Signale dieser Sensoren umkehren','Invertir la señal de estos sensores','Inverser le signal de ces capteurs','Inverti il segnale di questi sensori','Inverter o sinal destes sensores'],
+  ['presenceMinutes','Minimum presence (min)','Minimalny czas obecności (min)','Mindestanwesenheit (Min.)','Presencia mínima (min)','Présence minimale (min)','Presenza minima (min)','Presença mínima (min)'],
+  ['absenceMinutes','Minimum absence (min)','Minimalny czas nieobecności (min)','Mindestabwesenheit (Min.)','Ausencia mínima (min)','Absence minimale (min)','Assenza minima (min)','Ausência mínima (min)'],
+  ['presencePending','Waiting for presence confirmation','Oczekiwanie na potwierdzenie obecności','Warten auf bestätigte Anwesenheit','Esperando confirmación de presencia','En attente de confirmation de présence','In attesa di conferma della presenza','A aguardar confirmação de presença'],
+  ['absencePending','Waiting for absence confirmation','Oczekiwanie na potwierdzenie nieobecności','Warten auf bestätigte Abwesenheit','Esperando confirmación de ausencia','En attente de confirmation d’absence','In attesa di conferma dell’assenza','A aguardar confirmação de ausência'],
+  ['cloudMax','Maximum cloud cover for shading (%)','Maksymalne zachmurzenie dla zacieniania (%)','Maximale Bewölkung für Beschattung (%)','Nubosidad máxima para sombrear (%)','Nébulosité maximale pour l’ombrage (%)','Nuvolosità massima per ombreggiare (%)','Nebulosidade máxima para sombreamento (%)'],
+  ['cloudMissing','Waiting for current cloud cover','Oczekiwanie na dane o bieżącym zachmurzeniu','Warten auf aktuelle Bewölkung','Esperando la nubosidad actual','En attente de la nébulosité actuelle','In attesa della nuvolosità attuale','A aguardar a nebulosidade atual'],
+  ['cloudAbove','Cloud cover above the shading limit','Zachmurzenie powyżej progu zacieniania','Bewölkung über der Beschattungsgrenze','Nubosidad superior al límite de sombreado','Nébulosité supérieure au seuil d’ombrage','Nuvolosità oltre il limite di ombreggiamento','Nebulosidade acima do limite de sombreamento'],
+  ['decisionDiagnostics','Decision diagnostics','Diagnostyka decyzji','Entscheidungsdiagnose','Diagnóstico de decisiones','Diagnostic des décisions','Diagnostica delle decisioni','Diagnóstico de decisões'],
+  ['decisionDiagnosticsHint','Check the draft with live readings or simulate an immediate evaluation. Neither action moves the blinds.','Sprawdź szkic z bieżącymi odczytami lub zasymuluj natychmiastową ocenę. Obie akcje działają bez ruchu rolet.','Entwurf mit Live-Werten prüfen oder eine sofortige Auswertung simulieren. Die Rollos bleiben stehen.','Comprueba el borrador con datos actuales o simula una evaluación inmediata. Las persianas no se mueven.','Vérifiez le brouillon avec les mesures actuelles ou simulez une évaluation immédiate. Les stores restent immobiles.','Verifica la bozza con le letture attuali o simula una valutazione immediata. Le tapparelle restano ferme.','Verifique o rascunho com leituras atuais ou simule uma avaliação imediata. Os estores ficam imóveis.'],
+  ['inspectConditions','Check current conditions','Sprawdź bieżące warunki','Aktuelle Bedingungen prüfen','Comprobar condiciones actuales','Vérifier les conditions actuelles','Verifica condizioni attuali','Verificar condições atuais'],
+  ['simulation','Simulation','Symulacja','Simulation','Simulación','Simulation','Simulazione','Simulação'],
+  ['runSimulation','Force evaluation in simulation','Wymuś ocenę w symulacji','Auswertung in der Simulation erzwingen','Forzar evaluación en la simulación','Forcer l’évaluation dans la simulation','Forza valutazione nella simulazione','Forçar avaliação na simulação'],
+  ['lightStability','Light stability','Stabilność oświetlenia','Lichtstabilität','Estabilidad de la luz','Stabilité de la lumière','Stabilità della luce','Estabilidade da luz'],
+  ['diagnosticSceneQueue','Waiting in the scene queue','Oczekiwanie w kolejce sceny','Warten in der Szenenwarteschlange','Esperando en la cola de la escena','En attente dans la file de la scène','In attesa nella coda della scena','A aguardar na fila da cena'],
+]
+for (const [index,language] of ['en','pl','de','es','fr','it','pt'].entries()) {
+  for (const [key,...values] of diagnosticLabels) translations[language][key] = values[index]
+}

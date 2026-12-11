@@ -1,6 +1,6 @@
 name: Automatic Blinds
 url: https://github.com/buuuudzik/HA-Automatic-Blinds
-version: "0.5.23"
+version: "0.5.25"
 slug: automatic_blinds
 description: Day and night scenes, solar shading and blind control history
 arch:

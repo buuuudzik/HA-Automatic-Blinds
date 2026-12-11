@@ -20,7 +20,7 @@ const blankZone = () => ({name:'', enabled:true, blinds:[]})
 const blankConfig = () => ({settings:{daySceneMode:'time',daySceneTime:'07:30',nightSceneMode:'time',nightSceneTime:'21:00'}, entities:{sunStatus:'sun.sun'}, zones:[blankZone()]})
 const same = (left,right) => left === right || JSON.stringify(left) === JSON.stringify(right)
 
-export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,paintPreview,loadEntities}) {
+export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,paintPreview,loadEntities,simulate}) {
   let saved
   let draft
   let dirty = false
@@ -220,6 +220,7 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       <fieldset class="editor-solar">
         <legend>${escape(t('zoneWeatherSettings'))}</legend>
         <div class="editor-grid">
+          ${integer(path + '.cloudMax','cloudMax',zone.cloudMax,0,100)}
           ${integer(path + '.brightnessMin','zoneBrightnessMin',zone.brightnessMin,0,200000)}
           ${field(path + '.temperatureMin','zoneTemperatureMin',zone.temperatureMin,'type="number" min="-50" max="60" step="any"')}
           ${field(path + '.windMax','zoneWindMax',zone.windMax,`type="number" min="1" max="300" step="any" ${zone.outdoor ? 'required' : ''}`)}
@@ -233,10 +234,14 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       <fieldset class="editor-solar">
         <legend>${escape(t('roomRules'))}</legend>
         <div class="editor-grid">
-          ${entityField(path + '.presenceSensor','presenceSensor',zone.presenceSensor,'binary_sensor input_boolean person device_tracker',{
-            attributes:'pattern="(?:binary_sensor|input_boolean|person|device_tracker)[.][a-z0-9_]+" placeholder="binary_sensor.presence"',
-            classes:'occupancy presence motion',
+          ${entityField(path + '.presenceSensors','presenceSensors',(zone.presenceSensors ?? (zone.presenceSensor ? [zone.presenceSensor] : [])).join(', '),'binary_sensor input_boolean person device_tracker',{
+            multiple:true,classes:'occupancy presence motion',
           })}
+          ${entityField(path + '.invertedPresenceSensors','invertedPresenceSensors',zone.invertedPresenceSensors?.join(', '),'binary_sensor input_boolean person device_tracker',{
+            multiple:true,classes:'occupancy presence motion',
+          })}
+          ${integer(path + '.presenceMinutes','presenceMinutes',zone.presenceMinutes,0,1440,0)}
+          ${integer(path + '.absenceMinutes','absenceMinutes',zone.absenceMinutes,0,1440,0)}
           ${entityField(path + '.indoorTemperature','indoorTemperature',zone.indoorTemperature,'sensor',{
             attributes:'pattern="sensor[.][a-z0-9_]+" placeholder="sensor.room_temperature"',classes:'temperature',
           })}
@@ -245,6 +250,28 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
           ${field(path + '.winterOutdoorMax','winterOutdoorMax',zone.winterOutdoorMax,'type="number" min="-50" max="60" step="0.1" placeholder="10"')}
           ${field(path + '.winterIndoorTarget','winterIndoorTarget',zone.winterIndoorTarget,'type="number" min="-50" max="60" step="0.1" placeholder="21"')}
         </div>
+      </fieldset>
+      <fieldset class="editor-solar" data-diagnostics>
+        <legend>${escape(t('decisionDiagnostics'))}</legend>
+        <p class="muted">${escape(t('decisionDiagnosticsHint'))}</p>
+        ${action('inspect','inspectConditions','weather',path)}
+        <details>
+          <summary>${escape(t('simulation'))}</summary>
+          <div class="editor-grid">
+            ${[['temperature','temperature','°C',-100,100],['cloud','cloudCoverage','%',0,100],
+              ['lux','porchIlluminance','lx',0,1000000],['wind','windSpeed','km/h',0,500]]
+              .map(([key,label,unit,min,max]) => `<label class="editor-field">${escape(t(label))} (${unit})
+                <input data-override="${key}" type="number" step="any" min="${min}" max="${max}"></label>`).join('')}
+            ${[['scene','scene',['day','night']],['condition','weather',['sunny','partlycloudy','cloudy','rainy']],
+              ['lightOverride','lightStability',['bright','dim','variable','settling','missing']]]
+              .map(([key,label,options]) => `<label class="editor-field">${escape(t(label))}
+                <select data-override="${key}"><option value="">${escape(t('live'))}</option>
+                  ${options.map(option => `<option value="${option}">${escape(t(key === 'lightOverride' ? 'light-' + option : option))}</option>`).join('')}
+                </select></label>`).join('')}
+          </div>
+          ${action('simulate','runSimulation','weather',path)}
+        </details>
+        <div data-diagnostics-output aria-live="polite"></div>
       </fieldset>
       <fieldset class="editor-solar">
         <legend>${escape(t('contactProtection'))}</legend>
@@ -341,10 +368,11 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
       render(`[data-path="${path}"]`)
       return
     }
-    const value = key === 'contactSensors' ? [...new Set(input.value.trim().split(/[ ,]+/).filter(Boolean))] :
+    const value = ['contactSensors','presenceSensors','invertedPresenceSensors'].includes(key) ? [...new Set(input.value.trim().split(/[ ,]+/).filter(Boolean))] :
       input.type === 'checkbox' ? input.checked :
       input.type === 'number' && input.value !== '' ? input.valueAsNumber :
       input.tagName === 'SELECT' && key === 'logging' && input.value !== '' ? input.value === 'true' : input.value
+    if (key === 'presenceSensors') delete parent.presenceSensor
     if (value === '' || (Array.isArray(value) && !value.length)) delete parent[key]
     else parent[key] = value
     dirty = true
@@ -396,10 +424,54 @@ export function createConfigEditor(root,{t,escape,icon,save,openMap,zonePreview,
     if (details) details.open = true
   },true)
 
+  async function inspect(control,item,withOverrides) {
+    const panel = control.closest('[data-diagnostics]')
+    const output = panel.querySelector('[data-diagnostics-output]')
+    const overrides = {}
+    if (withOverrides) {
+      for (const input of panel.querySelectorAll('[data-override]')) {
+        if (!input.reportValidity()) return
+        if (input.value !== '') overrides[input.dataset.override] = input.type === 'number' ? input.valueAsNumber : input.value
+      }
+    }
+    const [zones,index] = locate(item)
+    control.disabled = true
+    output.textContent = t('conditionsLoading')
+    try {
+      const result = await simulate({zone:structuredClone(zones[index]),overrides,force:withOverrides})
+      const {weather} = result
+      const label = key => escape(t(key))
+      const readings = [['temperature',weather.temperature,'°C'],['cloudCoverage',weather.cloud,'%'],
+        ['porchIlluminance',weather.lux,'lx'],['windSpeed',weather.wind,'km/h']]
+      output.innerHTML = `<p><strong>${label(withOverrides ? 'simulation' : 'live')}</strong> · ${label(result.scene)} · ${label(result.result)}
+        ${result.armed ? '' : ' · ' + label('paused')}</p>
+        <p>${weather.condition ? label(weather.condition) + ' · ' : ''}${label('light-' + weather.light.state)}
+        · ${readings.map(([key,value,unit]) => label(key) + ' ' + (value === undefined ? '—' : escape(value) + ' ' + unit)).join(' · ')}</p>
+        ${result.zones.map(zone => `<div>
+          ${zone.room ? `<p>${label(zone.room.presence === 'on' ? 'roomOccupied' : zone.room.presence === 'off' ? 'roomEmpty' : 'presenceUnknown')}
+            ${zone.room.temperature !== undefined ? ' · ' + label('indoorTemperature') + ' ' + escape(zone.room.temperature) + ' °C' : ''}
+            ${zone.room.reason ? ' · ' + label(zone.room.reason) : ''}
+            ${zone.room.until ? ' · ' + escape(new Date(zone.room.until).toLocaleTimeString(locale)) : ''}</p>` : ''}
+          <p>${[zone.reason,zone.sunInWindow].filter(Boolean).map(label).join(' · ')}</p>
+          <ul>${zone.blinds.map(blind => `<li><strong>${escape(blind.name)}</strong> · ${label(blind.status)}
+            · ${label('position')} ${blind.position ?? '—'}% · ${label('target')} ${blind.target ?? '—'}%
+            · ${label(blind.reason ?? 'unknown')}</li>`).join('')}</ul>
+        </div>`).join('')}`
+    } catch (error) {
+      output.textContent = t('error') + ' · ' + error.message
+    } finally {
+      control.disabled = false
+    }
+  }
+
   root.addEventListener('click',event => {
     const control = event.target.closest('[data-edit]')
     if (!control || locked) return
     const {edit,item} = control.dataset
+    if (edit === 'inspect' || edit === 'simulate') {
+      void inspect(control,item,edit === 'simulate')
+      return
+    }
     let focus
     if (['list','settings','bulk'].includes(edit)) {
       if (!mayDiscard()) return

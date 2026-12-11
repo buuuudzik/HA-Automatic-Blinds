@@ -22,6 +22,11 @@ function percentage(value) {
   return number >= 0 && number <= 100 ? number : undefined
 }
 
+export function currentWeather(entity) {
+  if (!entity || ['unknown','unavailable'].includes(entity.state)) return {}
+  return {condition:entity.state,cloud:percentage(entity.attributes?.cloud_coverage)}
+}
+
 function illuminance(value,unit) {
   const number = numeric(value)
   if (!(number >= 0)) return
@@ -130,7 +135,7 @@ export function createConditionsMonitor({ha,now,config,states,connected}) {
     const dew = dewPoint(live.temperature,live.humidity)
     const thermal = live.temperature === undefined ? 'missing' : live.temperature < 10 ? 'cold' :
       live.temperature >= 24 ? dew >= 17 ? 'warmHumid' : 'warm' : 'mild'
-    return {...live,wind:connected() ? measuredWind(entities,states()) : undefined,dewPoint:dew,thermal,threshold,
+    return {...live,...currentWeather(connected() ? states().get(entities.weather) : undefined),wind:connected() ? measuredWind(entities,states()) : undefined,dewPoint:dew,thermal,threshold,
       light:lightAssessment(points,threshold,now()),points}
   }
 

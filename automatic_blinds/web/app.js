@@ -106,6 +106,14 @@ function zonePreviewLabel(zone) {
 }
 const editor = createConfigEditor(editorRoot,{
   t,escape,icon,zonePreview,
+  async simulate(payload) {
+    const response = await fetch('./api/simulate',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
+    })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error ?? 'HTTP ' + response.status)
+    return result
+  },
   async loadEntities() {
     const response = await fetch('./api/entities',{cache:'no-store'})
     if (!response.ok) throw new Error('HTTP ' + response.status)
@@ -284,7 +292,7 @@ function overview() {
     }).join('')
     return `<section class="panel zone"><div class="zone-head"><h2>${escape(zone.name)}</h2>
       ${!zone.blinds.length ? pill('zoneNoBlinds') : zone.enabled === false ? pill('disabled') : scene === 'off' ? pill('night') : decision?.shade === true ? pill('shading','amber') : decision?.shade === false ? pill('unshaded') : ''}</div>
-      ${room ? `<p class="muted">${zone.presenceSensor ? escape(t(room.presence === 'on' ? 'roomOccupied' : room.presence === 'off' ? 'roomEmpty' : 'presenceUnknown')) : escape(t('indoorTemperature'))}
+      ${room ? `<p class="muted">${(zone.presenceSensors?.length || zone.presenceSensor) ? escape(t(room.presence === 'on' ? 'roomOccupied' : room.presence === 'off' ? 'roomEmpty' : 'presenceUnknown')) : escape(t('indoorTemperature'))}
         ${room.temperature === undefined ? '' : ' · ' + escape(new Intl.NumberFormat(language,{maximumFractionDigits:1}).format(room.temperature)) + ' °C'}
         ${room.reason && room.reason !== 'presenceUnknown' ? ' · ' + escape(t(room.reason)) : ''}</p>` : ''}
       ${protections.length ? `<ul class="notice">${protections.map(item => `<li>${escape(zone.blinds.find(blind => blind.entityId === item.entityId)?.name ?? item.entityId)}

@@ -27,6 +27,7 @@ export function conditionsView(data,{t,escape,language,timeZone}) {
       ${reading('humidity',data.humidity,'%',data.entities.humidity)}
       ${reading('porchIlluminance',data.lux,'lx',data.entities.porchIlluminance)}
       ${reading('dewPoint',data.dewPoint,'°C')}
+      ${reading('cloudCoverage',data.cloud,'%',data.entities.weather)}
       ${reading('windSpeed',data.wind,'km/h',data.entities.windSpeed)}
     </dl>
     <p>${label('lightHint-' + state)}</p>

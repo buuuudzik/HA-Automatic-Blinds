@@ -28,6 +28,7 @@ export type BlindsZone = {
   bedroomDistance?: number;
   behaviour?: "lazy" | "normal" | "fast";
   brightnessMin?: number;
+  cloudMax?: number;
   shadeLow?: number;
   shadeMedium?: number;
   shadeHigh?: number;

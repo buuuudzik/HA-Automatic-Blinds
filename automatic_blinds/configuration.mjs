@@ -21,6 +21,8 @@ const optionalInteger = (value,min,max) => value === undefined || (Number.isInte
 
 const roomActions = new Set(['auto','hold','open','close','winter'])
 const presenceDomains = ['binary_sensor','input_boolean','person','device_tracker']
+const validPresenceSensors = ids => ids === undefined || (Array.isArray(ids) && ids.length <= 24 &&
+  new Set(ids).size === ids.length && ids.every(id => presenceDomains.some(domain => entity(id,domain))))
 const validContactSensors = ids => ids === undefined || (Array.isArray(ids) && ids.length <= 24 &&
   new Set(ids).size === ids.length && ids.every(id => entity(id,'binary_sensor')))
 const optionalTemperature = value => value === undefined || within(value,-50,60)
@@ -76,6 +78,9 @@ export function validateConfig(config) {
     }
     if (!validContactSensors(zone.contactSensors) ||
         (zone.presenceSensor !== undefined && !presenceDomains.some(domain => entity(zone.presenceSensor,domain))) ||
+        !validPresenceSensors(zone.presenceSensors) || !validPresenceSensors(zone.invertedPresenceSensors) ||
+        !optionalInteger(zone.presenceMinutes,0,1440) || !optionalInteger(zone.absenceMinutes,0,1440) ||
+        !optionalInteger(zone.cloudMax,0,100) ||
         (zone.indoorTemperature !== undefined && !entity(zone.indoorTemperature,'sensor')) ||
         !optionalTemperature(zone.winterOutdoorMax) || !optionalTemperature(zone.winterIndoorTarget) ||
         [zone.whenPresent,zone.whenAbsent].some(action => action !== undefined && !roomActions.has(action))) {

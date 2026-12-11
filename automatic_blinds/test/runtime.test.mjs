@@ -1017,3 +1017,43 @@ test('resume closes the selected blind while automation is paused and clears its
   assert.equal(calls[2].service_data.position,0)
   assert.equal(runtime.status().summary.zones[0].blinds[0].lockedUntil,undefined)
 })
+
+test('room rules combine inverted sensors and qualify presence and absence separately',async t => {
+  const {runtime,snapshot,sensorChange,setTime} = fixture(t)
+  const input = structuredClone(config)
+  const motion = 'binary_sensor.motion'
+  const inverted = 'binary_sensor.inverted'
+  Object.assign(input.zones[0],{presenceSensors:[motion,inverted],invertedPresenceSensors:[inverted],
+    presenceMinutes:2,absenceMinutes:5,whenPresent:'open',whenAbsent:'close'})
+  const sensor = (id,value,changed) => ({...state(id,value),last_changed:new Date(changed).toISOString()})
+  snapshot({extra:[sensor(motion,'off',at-60_000),sensor(inverted,'off',at-60_000)]})
+  await runtime.import(input)
+  const room = () => runtime.status().roomConditions[0]
+  assert.equal(room().reason,'presencePending')
+  setTime(at+60_000)
+  assert.equal(room().reason,'presenceOpen')
+  sensorChange(inverted,'on')
+  assert.equal(room().reason,'absencePending')
+  setTime(at+6*60_000)
+  assert.equal(room().reason,'presenceClose')
+  sensorChange(motion,'unavailable')
+  assert.equal(room().reason,'presenceUnknown')
+})
+
+test('simulation evaluates draft cloud thresholds without storing data or dispatching commands',async t => {
+  const {runtime,snapshot,calls} = fixture(t)
+  await runtime.import(config)
+  snapshot({extra:[state(entities.weather,'cloudy',{cloud_coverage:90})]})
+  await runtime.evaluate()
+  const before = runtime.status()
+  const sent = calls.length
+  const zone = {...config.zones[0],cloudMax:60}
+  const live = runtime.simulate({zone})
+  assert.equal(live.weather.cloud,90)
+  assert.equal(live.zones[0].sunInWindow,'cloudAbove')
+  const scenario = runtime.simulate({zone,force:true,overrides:{scene:'day',cloud:10,condition:'sunny',lightOverride:'bright'}})
+  assert.equal(scenario.zones[0].shade,true)
+  assert.ok(scenario.zones[0].blinds[0].target > 0)
+  assert.deepEqual(runtime.status(),before)
+  assert.equal(calls.length,sent)
+})

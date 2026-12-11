@@ -113,6 +113,9 @@ export function createApp(runtime, {ingress = '172.30.32.2', home = '/homeassist
         await runtime.changeLock(await body(request))
         return json(response,200,{ok:true})
       }
+      if (request.method === 'POST' && path === 'api/simulate') {
+        return json(response,200,runtime.simulate(await body(request)))
+      }
       if (request.method === 'POST' && path === 'api/control') {
         await runtime.arm((await body(request)).armed)
         return json(response,200,{ok:true})
